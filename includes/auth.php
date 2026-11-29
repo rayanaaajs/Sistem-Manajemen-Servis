@@ -50,3 +50,18 @@ if (
     http_response_code(403);
     exit('403 - Anda tidak punya akses ke halaman ini.');
 }
+
+// Cek status aktual agar sesi lama teknisi yang dinonaktifkan tidak tetap bisa digunakan.
+require_once __DIR__ . '/koneksi.php';
+try {
+    $stmtAuth = $pdo->prepare('SELECT peran, status FROM karyawan WHERE id_karyawan = :id');
+    $stmtAuth->execute(['id'=>(int)$_SESSION['user_id']]);
+    $akunAuth = $stmtAuth->fetch(PDO::FETCH_ASSOC);
+    if (!$akunAuth || strtolower(trim((string)($akunAuth['status'] ?? 'Aktif'))) !== 'aktif' || strtolower((string)$akunAuth['peran']) !== $__role) {
+        $_SESSION = []; session_regenerate_id(true);
+        $_SESSION['auth_error'] = 'Akun tidak aktif atau hak akses berubah. Silakan masuk kembali.';
+        header('Location: /auth/login.php'); exit;
+    }
+} catch (PDOException $e) {
+    error_log('auth.php: '.$e->getMessage()); http_response_code(503); exit('Layanan sementara tidak tersedia.');
+}

@@ -23,7 +23,8 @@ try {
       sp.nama_sparepart,
       sp.stok_tersedia,
       sp.harga_satuan,
-      COALESCE(pemakaian.total_dipakai, 0) AS total_dipakai
+      COALESCE(pemakaian.total_dipakai, 0) AS total_dipakai,
+      CASE WHEN pemakaian.id_sparepart IS NOT NULL THEN 1 ELSE 0 END AS pernah
     FROM public.sparepart AS sp
     LEFT JOIN (
       SELECT
@@ -49,6 +50,7 @@ try {
       'status'   => $status,
       'harga'    => (float) $sp['harga_satuan'],
       'terpakai' => (int) $sp['total_dipakai'] . ' item',
+      'boleh_hapus' => (int)$sp['pernah'] === 0,
       'inisial'  => function_exists('inisialNama')
         ? inisialNama($nama)
         : strtoupper(substr($nama, 0, 2)),
@@ -204,8 +206,8 @@ require_once __DIR__ . '/../includes/header.php';
                   Detail
                 </a>
 
-                <!-- Tombol Hapus (HANYA UNTUK ADMIN) -->
-                <?php if (isset($_SESSION['role']) && strtolower($_SESSION['role']) === 'admin'): ?>
+                <!-- Tombol Hapus (HANYA UNTUK ADMIN DAN SPAREPART BELUM PERNAH DIPAKAI) -->
+                <?php if (isset($_SESSION['role']) && strtolower($_SESSION['role']) === 'admin' && $row['boleh_hapus']): ?>
                   <button type="button"
                     data-hapus-id="<?= (int) $row['id'] ?>"
                     data-hapus-nama="<?= e($row['nama']) ?>"

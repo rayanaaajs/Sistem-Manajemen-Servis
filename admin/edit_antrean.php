@@ -1,10 +1,8 @@
 <?php
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
-error_reporting(E_ALL);
-
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/koneksi.php';
+require_once __DIR__ . '/../includes/antrean_rules.php';
+if (strtolower((string) ($_SESSION['role'] ?? '')) !== 'admin') { http_response_code(403); exit('Akses ditolak.'); }
 
 $dariDashboard = ($_GET['from'] ?? '') === 'dashboard';
 $parameterDashboard = [];
@@ -15,9 +13,10 @@ $urlDashboard = 'dashboard.php' . ($parameterDashboard ? '?' . http_build_query(
 $urlKembali = $dariDashboard ? $urlDashboard : 'antrean.php';
 $urlKembaliJs = json_encode($urlKembali, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 
-$no_nota = trim($_GET['nota'] ?? $_POST['no_nota'] ?? '');
+$notaInput = $_GET['nota'] ?? $_POST['no_nota'] ?? '';
+$no_nota = is_string($notaInput) ? trim($notaInput) : ''; 
 
-if ($no_nota === '') {
+if ($no_nota === '' || strlen($no_nota)>10) {
   echo "<script>alert('Nomor nota tidak ditemukan di URL!'); window.location.href=$urlKembaliJs;</script>";
   exit;
 }
@@ -32,333 +31,90 @@ function jsAlertBackEdit($pesan)
 // ==============================================================================
 // 1. PROSES SIMPAN PERUBAHAN DATA ANTREAN + VALIDASI + SINKRONISASI TABEL VALIDASI
 // ==============================================================================
+$formError=''; $oldInput=[]; $oldSnapshot='';
+// Validasi dan simpan dalam satu transaksi, setelah status terkunci.
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+  sipVerifyCsrf();
   try {
-    // Ambil data lama terlebih dahulu untuk cek status_pengerjaan saat ini di DB
-    $stmtOld = $pdo->prepare("SELECT * FROM servis WHERE no_nota = :nota LIMIT 1");
-    $stmtOld->execute(['nota' => $no_nota]);
-    $oldData = $stmtOld->fetch(PDO::FETCH_ASSOC);
-
-    if (!$oldData) {
-      echo "<script>alert('Data nota tidak ditemukan!'); window.location.href=$urlKembaliJs;</script>";
-      exit;
-    }
-
-    $status_saat_ini = $oldData['status_pengerjaan'] ?? 'Menunggu';
-    $is_selesai_post = (strtolower(trim((string)$status_saat_ini)) === 'selesai');
-
-    $biaya_jasa_raw     = trim($_POST['biaya_jasa'] ?? '0');
-    $biaya_jasa         = (int)preg_replace('/[^0-9\-]/', '', $biaya_jasa_raw);
-    $status_pembayaran  = trim($_POST['status_pembayaran'] ?? 'Belum Lunas');
-    $status_pengambilan = trim($_POST['status_pengambilan'] ?? 'Belum Diambil');
-
-    if ($biaya_jasa < 0) {
-      jsAlertBackEdit('Biaya jasa servis tidak boleh kurang dari 0!');
-    }
-    if (!in_array($status_pembayaran, ['Belum Lunas', 'Lunas'], true)) {
-      jsAlertBackEdit('Status pembayaran tidak valid!');
-    }
-    if (!in_array($status_pengambilan, ['Belum Diambil', 'Sudah Diambil'], true)) {
-      jsAlertBackEdit('Status pengambilan tidak valid!');
-    }
-
-    if ($status_pengambilan === 'Sudah Diambil' && $status_pembayaran !== 'Lunas') {
-      jsAlertBackEdit('Barang hanya dapat diambil setelah pembayaran lunas!');
-    }
-
-    // Default nilai database sesuai constraint tabel validasi
-    $db_status_pembayaran  = ($status_pembayaran === 'Lunas') ? 'Lunas' : 'Belum Dibayar';
-    $db_status_pengambilan = ($status_pengambilan === 'Sudah Diambil') ? 'Sudah Diambil' : 'Belum Diambil';
-
-    // Cek constraint tabel validasi agar nilai status_pembayaran & status_pengambilan 100% sesuai DB
-    $stmtValConstraints = $pdo->query("
-            SELECT conname, pg_get_constraintdef(oid) AS def
-            FROM pg_constraint
-            WHERE conrelid = 'validasi'::regclass AND contype = 'c'
-        ");
-    $valConstraints = $stmtValConstraints->fetchAll(PDO::FETCH_ASSOC);
-    foreach ($valConstraints as $vc) {
-      $def = $vc['def'] ?? '';
-      if (stripos($def, 'status_pembayaran') !== false && preg_match_all("/'([^']+)'/", $def, $mPay) && !empty($mPay[1])) {
-        if ($status_pembayaran === 'Lunas') {
-          foreach ($mPay[1] as $opt) {
-            if (strtolower(trim($opt)) === 'lunas') {
-              $db_status_pembayaran = $opt;
-              break;
-            }
-          }
-        } else {
-          foreach ($mPay[1] as $opt) {
-            if (strtolower(trim($opt)) !== 'lunas') {
-              $db_status_pembayaran = $opt;
-              break;
-            }
-          }
-        }
-      }
-      if (stripos($def, 'status_pengambilan') !== false && preg_match_all("/'([^']+)'/", $def, $mTake) && !empty($mTake[1])) {
-        if ($status_pengambilan === 'Sudah Diambil') {
-          foreach ($mTake[1] as $opt) {
-            if (stripos($opt, 'sudah') !== false) {
-              $db_status_pengambilan = $opt;
-              break;
-            }
-          }
-        } else {
-          foreach ($mTake[1] as $opt) {
-            if (stripos($opt, 'belum') !== false) {
-              $db_status_pengambilan = $opt;
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    // ======================================================================
-    // MODE TERKUNCI (STATUS = SELESAI):
-    // Hanya memperbarui Biaya Jasa, Status Pembayaran, & Status Pengambilan
-    // ======================================================================
-    if ($is_selesai_post) {
-      $pdo->beginTransaction();
-
-      $stmtUpdBiaya = $pdo->prepare("
-                UPDATE servis 
-                SET biaya_jasa = :biaya_jasa
-                WHERE no_nota = :no_nota
-            ");
-      $stmtUpdBiaya->execute([
-        'biaya_jasa' => $biaya_jasa,
-        'no_nota'    => $no_nota
-      ]);
-
-      $cekVal = $pdo->prepare("SELECT no_nota FROM validasi WHERE no_nota = :nota LIMIT 1");
-      $cekVal->execute(['nota' => $no_nota]);
-
-      if ($cekVal->fetchColumn()) {
-        $stmtVal = $pdo->prepare("
-                    UPDATE validasi
-                    SET status_pembayaran  = :bayar,
-                        status_pengambilan = :ambil
-                    WHERE no_nota = :nota
-                ");
-        $stmtVal->execute([
-          'bayar' => $db_status_pembayaran,
-          'ambil' => $db_status_pengambilan,
-          'nota'  => $no_nota
-        ]);
-      } else {
-        $stmtValIns = $pdo->prepare("
-                    INSERT INTO validasi (no_nota, status_pembayaran, status_pengambilan)
-                    VALUES (:nota, :bayar, :ambil)
-                ");
-        $stmtValIns->execute([
-          'nota'  => $no_nota,
-          'bayar' => $db_status_pembayaran,
-          'ambil' => $db_status_pengambilan
-        ]);
-      }
-
-      $pdo->commit();
-
-      echo "<script>alert('Finalisasi biaya & status nota " . addslashes($no_nota) . " berhasil disimpan!'); window.location.href=$urlKembaliJs;</script>";
-      exit;
-    }
-
-    // ======================================================================
-    // MODE NORMAL (BELUM SELESAI): Semua kolom bisa diperbarui
-    // ======================================================================
-    $id_pelanggan       = (int)($_POST['id_pelanggan'] ?? 0);
-    $nama_pelanggan     = trim($_POST['pelanggan'] ?? '');
-    $no_hp              = preg_replace('/[\s\-\(\)\+]/', '', trim($_POST['nomor'] ?? ''));
-    $alamat             = trim($_POST['alamat'] ?? '');
-
-    $jenis_barang       = trim($_POST['jenis_barang'] ?? '');
-    $merek_spesifikasi  = trim($_POST['merek_spesifikasi'] ?? '');
-    $kelengkapan        = trim($_POST['kelengkapan'] ?? '');
-    $kondisi_unit       = trim($_POST['kondisi_unit'] ?? 'Hidup');
-    $password_perangkat = trim($_POST['password_perangkat'] ?? '');
-
-    $keluhan            = trim($_POST['keluhan'] ?? '');
-    $catatan_cek_fisik  = trim($_POST['catatan_cek_fisik'] ?? '');
-    $id_karyawan        = (int)($_POST['id_karyawan'] ?? 0);
-    $tgl_masuk_input    = trim($_POST['tgl_masuk'] ?? '');
-    $tgl_estimasi_input = trim($_POST['tgl_estimasi'] ?? '');
-    $estimasi_lama      = trim($_POST['estimasi_lama'] ?? '');
-
-    $jenis_layanan      = trim($_POST['jenis_layanan'] ?? 'Reguler');
-    $persetujuan_raw    = trim($_POST['persetujuan_bongkar'] ?? 'setuju');
-
-    if ($nama_pelanggan === '' || mb_strlen($nama_pelanggan) < 2) {
-      jsAlertBackEdit('Nama pelanggan wajib diisi (minimal 2 karakter)!');
-    }
-    if (!preg_match('/^(08|62)[0-9]{8,13}$/', $no_hp)) {
-      jsAlertBackEdit('Nomor WhatsApp tidak valid! Gunakan awalan 08 atau 62 (10–15 digit angka).');
-    }
-    if ($alamat === '') {
-      jsAlertBackEdit('Alamat pelanggan wajib diisi!');
-    }
-    if ($jenis_barang === '' || $merek_spesifikasi === '') {
-      jsAlertBackEdit('Jenis barang serta merek & spesifikasi wajib diisi!');
-    }
-    if (!in_array($kondisi_unit, ['Hidup', 'Mati', 'Blank'], true)) {
-      jsAlertBackEdit('Pilihan kondisi awal unit tidak valid!');
-    }
-    if ($keluhan === '' || $id_karyawan <= 0) {
-      jsAlertBackEdit('Keluhan kerusakan dan teknisi penanggung jawab wajib diisi!');
-    }
-    if (!strtotime($tgl_masuk_input) || !strtotime($tgl_estimasi_input)) {
-      jsAlertBackEdit('Format tanggal masuk maupun estimasi selesai tidak valid!');
-    }
-    $tglMasukYmd    = date('Y-m-d', strtotime($tgl_masuk_input));
-    $tglEstimasiYmd = date('Y-m-d', strtotime($tgl_estimasi_input));
-    if ($tglEstimasiYmd < $tglMasukYmd) {
-      jsAlertBackEdit('Tanggal Estimasi Selesai tidak boleh lebih awal dari tanggal Servis Masuk!');
-    }
-    if (!in_array($jenis_layanan, ['Reguler', 'Express'], true)) {
-      jsAlertBackEdit('Jenis layanan harus Reguler atau Express!');
-    }
-    if (!in_array($persetujuan_raw, ['setuju', 'tidak_setuju'], true)) {
-      jsAlertBackEdit('Pilihan persetujuan bongkar tidak valid!');
-    }
-
-    $biaya_urgent        = ($jenis_layanan === 'Express') ? 50000 : 0;
-    $persetujuan_bongkar = ($persetujuan_raw === 'tidak_setuju') ? 'Tidak' : 'Ya';
-
-    $stmtCheck = $pdo->query("
-            SELECT pg_get_constraintdef(oid) 
-            FROM pg_constraint 
-            WHERE conname = 'servis_persetujuan_barang_check' 
-            LIMIT 1
-        ");
-    $checkDef = (string)$stmtCheck->fetchColumn();
-    if ($checkDef !== '' && preg_match_all("/'([^']+)'/", $checkDef, $matches) && !empty($matches[1])) {
-      $allowedVals = $matches[1];
-      if ($persetujuan_raw === 'tidak_setuju') {
-        foreach ($allowedVals as $val) {
-          if (stripos($val, 'tidak') !== false || stripos($val, 'tolak') !== false || strtolower($val) === 'no') {
-            $persetujuan_bongkar = $val;
-            break;
-          }
-        }
-      } else {
-        foreach ($allowedVals as $val) {
-          if (stripos($val, 'tidak') === false && stripos($val, 'tolak') === false && strtolower($val) !== 'no') {
-            $persetujuan_bongkar = $val;
-            break;
-          }
-        }
-      }
-    }
-
     $pdo->beginTransaction();
-    $pdo->query("SELECT pg_advisory_xact_lock(731503, 1)")->closeCursor();
-
-    if ($id_pelanggan > 0) {
-      $stmtPel = $pdo->prepare("
-                UPDATE pelanggan 
-                SET nama_pelanggan = :nama, no_hp = :no_hp, alamat = :alamat
-                WHERE id_pelanggan = :id
-            ");
-      $stmtPel->execute([
-        'nama'   => $nama_pelanggan,
-        'no_hp'  => $no_hp,
-        'alamat' => $alamat,
-        'id'     => $id_pelanggan
-      ]);
-    }
-
-    $jamMasuk = !empty($oldData['tanggal_masuk']) ? date('H:i:s', strtotime($oldData['tanggal_masuk'])) : date('H:i:s');
-    $tanggal_masuk_baru = $tglMasukYmd . ' ' . $jamMasuk;
-    $estimasi_baru      = $tglEstimasiYmd . ' ' . $jamMasuk;
-
-    $stmtUpd = $pdo->prepare("
-            UPDATE servis SET
-                tanggal_masuk         = :tanggal_masuk,
-                jenis_barang          = :jenis_barang,
-                merek_dan_spesifikasi = :merek_spesifikasi,
-                kelengkapan_barang    = :kelengkapan,
-                kondisi_awal_unit     = :kondisi_unit,
-                password_perangkat    = :password_perangkat,
-                keluhan_kerusakan     = :keluhan,
-                catatan_cek_fisik     = :catatan_cek_fisik,
-                persetujuan_bongkar   = :persetujuan_bongkar,
-                biaya_jasa            = :biaya_jasa,
-                id_karyawan           = :id_karyawan,
-                estimasi_pengambilan  = :estimasi_pengambilan,
-                jenis_layanan         = :jenis_layanan,
-                biaya_urgent          = :biaya_urgent
-            WHERE no_nota = :no_nota
-        ");
-    $stmtUpd->execute([
-      'tanggal_masuk'        => $tanggal_masuk_baru,
-      'jenis_barang'         => $jenis_barang,
-      'merek_spesifikasi'    => $merek_spesifikasi,
-      'kelengkapan'          => $kelengkapan,
-      'kondisi_unit'         => $kondisi_unit,
-      'password_perangkat'   => $password_perangkat,
-      'keluhan'              => $keluhan,
-      'catatan_cek_fisik'    => $catatan_cek_fisik,
-      'persetujuan_bongkar'  => $persetujuan_bongkar,
-      'biaya_jasa'           => $biaya_jasa,
-      'id_karyawan'          => $id_karyawan,
-      'estimasi_pengambilan' => $estimasi_baru,
-      'jenis_layanan'        => $jenis_layanan,
-      'biaya_urgent'         => $biaya_urgent,
-      'no_nota'              => $no_nota
-    ]);
-
-    $cekVal = $pdo->prepare("SELECT no_nota FROM validasi WHERE no_nota = :nota LIMIT 1");
-    $cekVal->execute(['nota' => $no_nota]);
-
-    if ($cekVal->fetchColumn()) {
-      $stmtVal = $pdo->prepare("
-                UPDATE validasi
-                SET status_pembayaran  = :bayar,
-                    status_pengambilan = :ambil
-                WHERE no_nota = :nota
-            ");
-      $stmtVal->execute([
-        'bayar' => $db_status_pembayaran,
-        'ambil' => $db_status_pengambilan,
-        'nota'  => $no_nota
-      ]);
+    sipLock($pdo);
+    $stmt = $pdo->prepare('SELECT * FROM servis WHERE no_nota=:nota FOR UPDATE');
+    $stmt->execute(['nota'=>$no_nota]);
+    $old = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$old) throw new DomainException('Nota tidak ditemukan.');
+    $stmt = $pdo->prepare('SELECT nama_pelanggan,no_hp,alamat FROM pelanggan WHERE id_pelanggan=:id FOR UPDATE');
+    $stmt->execute(['id'=>$old['id_pelanggan']]);
+    $pel = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$pel) throw new DomainException('Pelanggan tidak ditemukan.');
+    $old += $pel;
+    $stmt = $pdo->prepare('SELECT status_pembayaran,status_pengambilan,tanggal_diambil FROM validasi WHERE no_nota=:nota FOR UPDATE');
+    $stmt->execute(['nota'=>$no_nota]);
+    $old += $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    $stmt = $pdo->prepare('SELECT COALESCE(SUM(subtotal_harga),0) FROM detail_servis WHERE no_nota=:nota');
+    $stmt->execute(['nota'=>$no_nota]);
+    $old['sparepart_total'] = (float)$stmt->fetchColumn();
+    if (sipTutup($old)) throw new DomainException('Transaksi sudah masuk Riwayat dan tidak dapat diubah.');
+    if (!hash_equals(sipSnapshot($old), sipPost('snapshot'))) throw new DomainException('Data telah berubah. Muat ulang halaman sebelum menyimpan.');
+    if (sipPost('no_nota') !== $no_nota || sipPost('id_pelanggan') !== (string)$old['id_pelanggan']) throw new DomainException('Identitas nota atau pelanggan tidak valid.');
+    $terminal = sipTerminal($old);
+    $bayarLama = sipLunas($old) ? 'Lunas' : 'Belum Lunas';
+    $ambilLama = sipDiambil($old) ? 'Sudah Diambil' : 'Belum Diambil';
+    $bayar = sipPost('status_pembayaran', $bayarLama);
+    $ambil = sipPost('status_pengambilan', $ambilLama);
+    $biaya = sipBiaya(sipPost('biaya_jasa', (string)(int)$old['biaya_jasa']));
+    if (!in_array($bayar,['Lunas','Belum Lunas'],true) || !in_array($ambil,['Sudah Diambil','Belum Diambil'],true)) throw new DomainException('Status transaksi tidak valid.');
+    if (sipLunas($old) && ($bayar !== 'Lunas' || $biaya != (float)$old['biaya_jasa'])) throw new DomainException('Pembayaran dan biaya yang sudah lunas tidak boleh diubah.');
+    if (sipDiambil($old) && $ambil !== 'Sudah Diambil') throw new DomainException('Pengambilan yang tercatat tidak boleh dibatalkan.');
+    if (!$terminal) {
+      if ($bayar !== $bayarLama || $ambil !== $ambilLama || $ambil === 'Sudah Diambil') throw new DomainException('Pembayaran dan pengambilan hanya dapat difinalisasi setelah pengerjaan berakhir.');
+      $nama = sipPost('pelanggan'); $hp=sipPhone(sipPost('nomor')); $alamat=sipPost('alamat');
+      $jenis=sipPost('jenis_barang'); $merek=sipPost('merek_spesifikasi'); $keluhan=sipPost('keluhan');
+      $kondisi=sipPost('kondisi_unit'); $izin=sipPost('persetujuan_bongkar');
+      $layanan=sipPost('jenis_layanan',(string)$old['jenis_layanan']);
+      $idTek=filter_var(sipPost('id_karyawan',(string)$old['id_karyawan']),FILTER_VALIDATE_INT);
+      $tglMasuk=sipTanggal(sipPost('tgl_masuk',substr($old['tanggal_masuk'],0,10)));
+      $estimasi=sipTanggal(sipPost('tgl_estimasi'));
+      if (sipLength($nama)<2 || $alamat==='' || $jenis==='' || $merek==='' || $keluhan==='') throw new DomainException('Data pelanggan dan perangkat wajib dilengkapi.');
+      if (!in_array($kondisi,['Hidup','Mati','Blank'],true) || !in_array($izin,['setuju','tidak_setuju'],true) || !in_array($layanan,['Reguler','Express'],true) || !$idTek || $idTek<1 || $estimasi<$tglMasuk) throw new DomainException('Data penanganan tidak valid.');
+      $ubahPenugasan = $old['status_pengerjaan']==='Menunggu' && !sipLunas($old);
+      if (!$ubahPenugasan && ($idTek!=(int)$old['id_karyawan'] || $layanan!==$old['jenis_layanan'] || $tglMasuk!==substr($old['tanggal_masuk'],0,10))) throw new DomainException('Penugasan, layanan dan tanggal masuk terkunci setelah pengerjaan dimulai.');
+      sipTeknisi($pdo,$idTek,$idTek!=(int)$old['id_karyawan'] || $ubahPenugasan);
+      $stmt=$pdo->prepare('UPDATE pelanggan SET nama_pelanggan=:nama,no_hp=:hp,alamat=:alamat WHERE id_pelanggan=:id');
+      $stmt->execute(['nama'=>$nama,'hp'=>$hp,'alamat'=>$alamat,'id'=>$old['id_pelanggan']]);
+      $tanggalMasuk=$tglMasuk.' '.date('H:i:s',strtotime($old['tanggal_masuk']));
+      $tanggalEstimasi=$estimasi.' '.(!empty($old['estimasi_pengambilan'])?date('H:i:s',strtotime($old['estimasi_pengambilan'])):'00:00:00');
+      $urgent=$layanan===$old['jenis_layanan']?(float)$old['biaya_urgent']:($layanan==='Express'?50000:0);
+      $stmt=$pdo->prepare('UPDATE servis SET tanggal_masuk=:masuk, jenis_barang=:jenis,merek_dan_spesifikasi=:merek,kelengkapan_barang=:kelengkapan,kondisi_awal_unit=:kondisi,password_perangkat=:password,keluhan_kerusakan=:keluhan,catatan_cek_fisik=:catatan,persetujuan_bongkar=:izin,biaya_jasa=:biaya,id_karyawan=:teknisi,estimasi_pengambilan=:estimasi,jenis_layanan=:layanan,biaya_urgent=:urgent WHERE no_nota=:nota');
+      $stmt->execute(['masuk'=>$tanggalMasuk,'jenis'=>$jenis,'merek'=>$merek,'kelengkapan'=>sipPost('kelengkapan'),'kondisi'=>$kondisi,'password'=>sipPost('password_perangkat'),'keluhan'=>$keluhan,'catatan'=>sipPost('catatan_cek_fisik'),'izin'=>sipIzinBongkar($pdo,$izin,(string)$old['persetujuan_bongkar']),'biaya'=>$biaya,'teknisi'=>$idTek,'estimasi'=>$tanggalEstimasi,'layanan'=>$layanan,'urgent'=>$urgent,'nota'=>$no_nota]);
+      if (empty($old['estimasi_pengambilan']) || $estimasi!==substr($old['estimasi_pengambilan'],0,10)) {
+        $stmt=$pdo->prepare('INSERT INTO tracking_servis (no_nota,keterangan,waktu_update,status_pengerjaan,id_karyawan) VALUES (:nota,:ket,NOW(),:status,:aktor)');
+        $stmt->execute(['nota'=>$no_nota,'ket'=>'Estimasi pengambilan diubah menjadi '.date('d M Y',strtotime($estimasi)).'.','status'=>$old['status_pengerjaan'],'aktor'=>(int)$_SESSION['user_id']]);
+      }
     } else {
-      $stmtValIns = $pdo->prepare("
-                INSERT INTO validasi (no_nota, status_pembayaran, status_pengambilan)
-                VALUES (:nota, :bayar, :ambil)
-            ");
-      $stmtValIns->execute([
-        'nota'  => $no_nota,
-        'bayar' => $db_status_pembayaran,
-        'ambil' => $db_status_pengambilan
-      ]);
+      $total=$biaya+(float)$old['biaya_urgent']+(float)$old['sparepart_total'];
+      $tanpaTagihan=$old['status_pengerjaan']==='Dibatalkan' && $total==0;
+      if ($ambil==='Sudah Diambil' && $bayar!=='Lunas' && !$tanpaTagihan) throw new DomainException('Barang hanya dapat diambil setelah tagihan dilunasi.');
+      $stmt=$pdo->prepare('UPDATE servis SET biaya_jasa=:biaya WHERE no_nota=:nota');
+      $stmt->execute(['biaya'=>$biaya,'nota'=>$no_nota]);
+      // Gunakan label belum bayar yang sudah ada pada skema aplikasi.
+      $unpaid='Belum Dibayar';
+      $def=$pdo->query("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.validasi'::regclass AND contype='c'")->fetchAll(PDO::FETCH_COLUMN);
+      foreach ($def as $check) if (stripos($check,'status_pembayaran')!==false && preg_match_all("/'([^']+)'/",$check,$m)) foreach ($m[1] as $option) if (in_array(strtolower($option),['belum dibayar','belum lunas','belum bayar'],true)) $unpaid=$option;
+      $stmt=$pdo->prepare("INSERT INTO validasi(no_nota,status_pembayaran,status_pengambilan,tanggal_diambil) VALUES (:nota,:bayar,:ambil,CASE WHEN :diambil='Sudah Diambil' THEN NOW() ELSE NULL END) ON CONFLICT (no_nota) DO UPDATE SET status_pembayaran=EXCLUDED.status_pembayaran,status_pengambilan=EXCLUDED.status_pengambilan,tanggal_diambil=CASE WHEN EXCLUDED.status_pengambilan='Sudah Diambil' THEN COALESCE(validasi.tanggal_diambil,EXCLUDED.tanggal_diambil) ELSE NULL END");
+      $stmt->execute(['nota'=>$no_nota,'bayar'=>$bayar==='Lunas'?'Lunas':$unpaid,'ambil'=>$ambil,'diambil'=>$ambil]);
     }
-
-    $aktor_id = (int)($_SESSION['user_id'] ?? $id_karyawan);
-    if ($estimasi_lama !== '' && $tglEstimasiYmd > $estimasi_lama) {
-      $stmtTrack = $pdo->prepare("
-                INSERT INTO tracking_servis (no_nota, keterangan, waktu_update, status_pengerjaan, id_karyawan)
-                VALUES (:no_nota, :keterangan, NOW(), :status, :id_karyawan)
-            ");
-      $stmtTrack->execute([
-        'no_nota'     => $no_nota,
-        'keterangan'  => 'Estimasi waktu pengerjaan diperpanjang menjadi ' . date('d M Y', strtotime($estimasi_baru)) . '.',
-        'status'      => $status_saat_ini,
-        'id_karyawan' => $aktor_id
-      ]);
-    }
-
     $pdo->commit();
-
-    echo "<script>alert('Perubahan data nota " . addslashes($no_nota) . " berhasil disimpan!'); window.location.href=$urlKembaliJs;</script>";
-    exit;
-  } catch (\Throwable $e) {
-    if ($pdo->inTransaction()) {
-      $pdo->rollBack();
+    $_SESSION[$terminal || $dariDashboard ? 'flash_dashboard' : 'flash_antrean']=['tipe'=>'success','pesan'=>'Perubahan data servis berhasil disimpan.'];
+    header('Location: '.($terminal?$urlDashboard:$urlKembali),true,303); exit;
+  } catch (Throwable $e) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    error_log('edit_antrean.php: '.$e->getMessage());
+    $formError=$e instanceof DomainException ? $e->getMessage() : 'Gagal memperbarui data servis. Silakan coba lagi.';
+    $oldSnapshot=is_string($_POST['snapshot'] ?? null)?$_POST['snapshot']:'';
+    foreach (['pelanggan','nomor','alamat','jenis_barang','merek_spesifikasi','kelengkapan','kondisi_unit','password_perangkat','keluhan','catatan_cek_fisik','id_karyawan','tgl_masuk','tgl_estimasi','jenis_layanan','persetujuan_bongkar','biaya_jasa','status_pembayaran','status_pengambilan'] as $key) {
+      if (is_string($_POST[$key] ?? null)) $oldInput[$key]=$_POST[$key];
     }
-    echo "<script>alert('Gagal memperbarui data: " . addslashes($e->getMessage()) . "'); window.history.back();</script>";
-    exit;
+    http_response_code($e instanceof DomainException ? 422 : 500);
   }
 }
 
@@ -378,7 +134,7 @@ try {
             p.no_hp,
             p.alamat,
             v.status_pembayaran,
-            v.status_pengambilan
+            v.status_pengambilan, v.tanggal_diambil
         FROM servis s
         LEFT JOIN pelanggan p ON s.id_pelanggan = p.id_pelanggan
         LEFT JOIN validasi v ON s.no_nota = v.no_nota
@@ -394,9 +150,9 @@ try {
   }
 
   $stmtSp = $pdo->prepare("
-        SELECT ds.*, sp.*
+        SELECT ds.jumlah_dipakai, ds.harga_satuan, ds.subtotal_harga, sp.nama_sparepart
         FROM detail_servis ds
-        JOIN sparepart sp ON ds.id_sparepart = sp.id_sparepart
+        LEFT JOIN sparepart sp ON ds.id_sparepart = sp.id_sparepart
         WHERE ds.no_nota = :nota
     ");
   $stmtSp->execute(['nota' => $no_nota]);
@@ -405,7 +161,7 @@ try {
   foreach ($rawSp as $sp) {
     $qty   = (int)($sp['jumlah_dipakai'] ?? $sp['jumlah'] ?? $sp['qty'] ?? 1);
     $harga = (int)($sp['harga_satuan'] ?? $sp['harga_jual'] ?? $sp['harga'] ?? 0);
-    $sub   = (int)($sp['subtotal_harga'] ?? $sp['subtotal'] ?? ($qty * $harga));
+    $sub   = (float)($sp['subtotal_harga'] ?? $sp['subtotal'] ?? ($qty * $harga));
     $namaSp = $sp['nama_sparepart'] ?? $sp['nama_barang'] ?? 'Sparepart';
 
     $daftar_sparepart_terpakai[] = [
@@ -416,6 +172,8 @@ try {
     $total_sparepart += $sub;
   }
 
+  $data['sparepart_total'] = (float)$total_sparepart;
+  if (sipTutup($data)) { header('Location: detail_antrean.php?'.http_build_query(['nota'=>$no_nota,'from'=>'riwayat']),true,303); exit; }
   $stmtTek = $pdo->prepare("
         SELECT k.id_karyawan, k.nama_karyawan,
                CASE WHEN LOWER(k.peran) = 'teknisi' AND LOWER(COALESCE(k.status, 'aktif')) = 'aktif' THEN 1 ELSE 0 END AS aktif,
@@ -442,7 +200,8 @@ try {
   $stmtTek->execute(['current_id' => (int)($data['id_karyawan'] ?? 0), 'nota_beban' => $no_nota]);
   $teknisi_aktif_list = $stmtTek->fetchAll(PDO::FETCH_ASSOC);
 } catch (\Throwable $e) {
-  die("Error memuat halaman Edit Antrean: " . htmlspecialchars($e->getMessage()));
+  error_log("edit_antrean.php: ".$e->getMessage());
+  jsAlertBackEdit("Gagal memuat halaman Edit Antrean.");
 }
 
 // Ambil riwayat yang sama dengan halaman teknisi, berdasarkan nomor nota.
@@ -468,16 +227,24 @@ try {
   $errorRiwayat = 'Gagal memuat riwayat perubahan.';
 }
 
+// Jangan memulihkan nilai form lama ke snapshot baru bila data berubah saat diedit.
+if ($formError !== '' && !hash_equals(sipSnapshot($data), $oldSnapshot)) {
+  $oldInput=[];
+  $formError .= ' Data terbaru dimuat karena kondisi nota berubah. Periksa kembali sebelum menyimpan.';
+}
 $kondisi_val        = $data['kondisi_awal_unit'] ?: 'Hidup';
 $layanan_val        = $data['jenis_layanan'] ?: 'Reguler';
 $status_val         = $data['status_pengerjaan'] ?: 'Menunggu';
-$is_selesai         = (strtolower(trim((string)$status_val)) === 'selesai');
+$is_selesai = sipTerminal($data);
+$kunciPenugasan = $status_val !== 'Menunggu' || sipLunas($data);
+$kunciBiaya = sipLunas($data);
+if ($is_selesai) { $dariDashboard=true; $urlKembali=$urlDashboard; }
 
 $status_bayar_val   = (strtolower(trim((string)($data['status_pembayaran'] ?? ''))) === 'lunas') ? 'Lunas' : 'Belum Lunas';
 $status_ambil_val   = (strtolower(trim((string)($data['status_pengambilan'] ?? ''))) === 'sudah diambil') ? 'Sudah Diambil' : 'Belum Diambil';
 $persetujuan_val    = (stripos((string)($data['persetujuan_bongkar'] ?? ''), 'tidak') !== false) ? 'tidak_setuju' : 'setuju';
 $biaya_jasa_val     = (int)($data['biaya_jasa'] ?? 0);
-$biaya_exp_val      = ($layanan_val === 'Express') ? 50000 : 0;
+$biaya_exp_val      = (int)($data['biaya_urgent'] ?? 0);
 $total_biaya_val    = $biaya_jasa_val + $biaya_exp_val + $total_sparepart;
 
 $tgl_masuk_val    = !empty($data['tanggal_masuk']) ? date('Y-m-d', strtotime($data['tanggal_masuk'])) : date('Y-m-d');
@@ -501,6 +268,9 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
 };
 ?>
 
+<?php if ($formError !== ''): ?>
+  <div role="alert" class="mb-5 rounded-2xl border border-gray-200 bg-white-light px-5 py-4 text-sm font-medium text-danger-dark"><?= e($formError) ?></div>
+<?php endif; ?>
 <!-- HEADER INFO NOTA (STATUS PENGERJAAN READ-ONLY DARI TEKNISI) -->
 <div class="mb-4 flex flex-wrap items-center justify-between gap-2 bg-white-light px-6 py-4 rounded-2xl border border-white-hover/60">
   <div class="flex items-center gap-3">
@@ -520,7 +290,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
     </svg>
     <span>
-      Servis telah berstatus <strong>Selesai</strong>. Data pelanggan, perangkat, dan penanganan dikunci—Anda hanya dapat mengubah <strong>Biaya Jasa Servis</strong>, <strong>Status Pembayaran</strong>, dan <strong>Status Pengambilan</strong>.
+      Servis telah berstatus <strong><?= e($status_val) ?></strong>. Data pelanggan, perangkat, dan penanganan dikunci—Anda hanya dapat mengubah <strong>Biaya Jasa Servis</strong>, <strong>Status Pembayaran</strong>, dan <strong>Status Pengambilan</strong>.
     </span>
   </div>
 <?php endif; ?>
@@ -531,6 +301,8 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
   method="POST"
   id="formEditAntrean"
   class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+  <input type="hidden" name="csrf_admin_antrean" value="<?= e(sipCsrf()) ?>" />
+  <input type="hidden" name="snapshot" value="<?= e(sipSnapshot($data)) ?>" />
   <input type="hidden" name="no_nota" id="hiddenNoNota" value="<?= e($data['no_nota']) ?>" />
   <input type="hidden" name="id_pelanggan" value="<?= (int)($data['id_pelanggan'] ?? 0) ?>" />
   <input type="hidden" name="estimasi_lama" value="<?= e($tgl_estimasi_val) ?>" />
@@ -761,9 +533,10 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
           <input
             type="number"
             min="0"
-            step="1000"
+            step="1"
             name="biaya_jasa"
             id="inputBiayaJasa"
+            <?= $kunciBiaya ? 'readonly tabindex="-1"' : '' ?>
             value="<?= $biaya_jasa_val ?>"
             class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light-hover text-sm font-semibold text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition" />
         </div>
@@ -848,8 +621,8 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
             name="id_karyawan"
             id="selectTeknisiAktif"
             required
-            <?= $is_selesai ? 'disabled' : '' ?>
-            class="w-full pl-9 pr-8 py-3 rounded-2xl border text-sm font-medium appearance-none transition <?= $is_selesai ? 'border-white-hover bg-white-light-hover text-white-dark-hover cursor-not-allowed' : 'border-white-active bg-white-light-hover text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 cursor-pointer' ?>">
+            <?= $kunciPenugasan ? 'disabled' : '' ?>
+            class="w-full pl-9 pr-8 py-3 rounded-2xl border text-sm font-medium appearance-none transition <?= $kunciPenugasan ? 'border-white-hover bg-white-light-hover text-white-dark-hover cursor-not-allowed' : 'border-white-active bg-white-light-hover text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 cursor-pointer' ?>">
             <?php foreach ($teknisi_aktif_list as $idxTek => $tek): ?>
               <option
                 value="<?= (int)$tek['id_karyawan'] ?>"
@@ -883,8 +656,8 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
             id="inputTglMasuk"
             value="<?= e($tgl_masuk_val) ?>"
             required
-            <?= $lockedInputAttr ?>
-            class="w-full px-4 py-3 rounded-2xl border text-sm font-medium transition <?= $is_selesai ? 'border-white-hover bg-white-light-hover text-white-dark-hover cursor-not-allowed pointer-events-none' : 'border-white-active bg-white-light-hover text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 cursor-pointer' ?>" />
+            <?= $kunciPenugasan ? 'readonly tabindex="-1"' : '' ?>
+            class="w-full px-4 py-3 rounded-2xl border text-sm font-medium transition <?= $kunciPenugasan ? 'border-white-hover bg-white-light-hover text-white-dark-hover cursor-not-allowed pointer-events-none' : 'border-white-active bg-white-light-hover text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 cursor-pointer' ?>" />
         </div>
 
         <div>
@@ -908,8 +681,8 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
             <button
               type="button"
               data-val="<?= $optLayanan ?>"
-              <?= $is_selesai ? 'disabled' : '' ?>
-              class="layanan-btn py-3 px-4 rounded-2xl text-sm transition text-center <?= $is_selesai ? 'cursor-not-allowed opacity-75' : 'cursor-pointer' ?> <?= $isLayAktif ? 'bg-tosca-dark text-white-light font-semibold shadow-xs' : 'border border-white-active bg-white-light-hover text-blue-darker font-medium ' . ($is_selesai ? '' : 'hover:bg-white-hover') ?>">
+              <?= $kunciPenugasan ? 'disabled' : '' ?>
+              class="layanan-btn py-3 px-4 rounded-2xl text-sm transition text-center <?= $kunciPenugasan ? 'cursor-not-allowed opacity-75' : 'cursor-pointer' ?> <?= $isLayAktif ? 'bg-tosca-dark text-white-light font-semibold shadow-xs' : 'border border-white-active bg-white-light-hover text-blue-darker font-medium ' . ($kunciPenugasan ? '' : 'hover:bg-white-hover') ?>">
               <?= $optLayanan ?>
             </button>
           <?php endforeach; ?>
@@ -948,6 +721,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
             <select
               name="status_pembayaran"
               id="selectStatusPembayaran"
+              <?= (!$is_selesai || sipLunas($data)) ? 'disabled' : '' ?>
               class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light-hover text-sm font-medium text-blue-darker appearance-none focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition cursor-pointer">
               <option value="Belum Lunas" <?= $status_bayar_val === 'Belum Lunas' ? 'selected' : '' ?>>Belum Lunas</option>
               <option value="Lunas" <?= $status_bayar_val === 'Lunas' ? 'selected' : '' ?>>Lunas</option>
@@ -966,9 +740,10 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
             <select
               name="status_pengambilan"
               id="selectStatusPengambilan"
+              <?= (!$is_selesai || sipDiambil($data)) ? 'disabled' : '' ?>
               class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light-hover text-sm font-medium text-blue-darker appearance-none focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition cursor-pointer">
               <option value="Belum Diambil" <?= $status_ambil_val === 'Belum Diambil' ? 'selected' : '' ?>>Belum Diambil</option>
-              <option value="Sudah Diambil" <?= $status_ambil_val === 'Sudah Diambil' ? 'selected' : '' ?> <?= $status_bayar_val !== 'Lunas' && $status_ambil_val !== 'Sudah Diambil' ? 'disabled' : '' ?>>Sudah Diambil</option>
+              <option value="Sudah Diambil" <?= $status_ambil_val === 'Sudah Diambil' ? 'selected' : '' ?> <?= (!$is_selesai || ($status_bayar_val !== 'Lunas' && !sipBebasTagihan($data))) && $status_ambil_val !== 'Sudah Diambil' ? 'disabled' : '' ?>>Sudah Diambil</option>
             </select>
             <div class="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-white-dark-hover">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1056,6 +831,9 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
 
   document.addEventListener("DOMContentLoaded", function() {
     const isSelesai = <?= $is_selesai ? 'true' : 'false' ?>;
+    const dibatalkan = <?= $status_val === 'Dibatalkan' ? 'true' : 'false' ?>;
+    const biayaExpressAwal = <?= (int)$biaya_exp_val ?>;
+    const layananAwal = <?= json_encode($layanan_val, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
 
     function formatRupiah(angka) {
       return "Rp " + (Number(angka) || 0).toLocaleString("id-ID");
@@ -1083,9 +861,10 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     const statusBayar = document.getElementById("selectStatusPembayaran");
     const statusAmbil = document.getElementById("selectStatusPengambilan");
 
+    const bolehAmbil = () => isSelesai && (statusBayar.value === 'Lunas' || (dibatalkan && (Number(inputBiayaJasa.value)||0)+biayaExpressAwal+(Number(displaySparepart.dataset.sparepart)||0)===0));
     function sinkronStatusPengambilan(resetPilihan = false) {
       const opsiSudahDiambil = statusAmbil.querySelector('option[value="Sudah Diambil"]');
-      const lunas = statusBayar.value === "Lunas";
+      const lunas = bolehAmbil();
 
       if (resetPilihan && !lunas && statusAmbil.value === "Sudah Diambil") {
         statusAmbil.value = "Belum Diambil";
@@ -1096,7 +875,8 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     }
 
     formEdit.addEventListener("submit", function(event) {
-      if (statusAmbil.value === "Sudah Diambil" && statusBayar.value !== "Lunas") {
+      if (!validasiFormEdit()) { event.preventDefault(); return; }
+      if (statusAmbil.value === "Sudah Diambil" && !bolehAmbil()) {
         event.preventDefault();
         alert("Barang hanya dapat diambil setelah pembayaran lunas!");
         statusBayar.focus();
@@ -1108,7 +888,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     sinkronStatusPengambilan();
 
     function validasiFormEdit() {
-      if (statusAmbil.value === "Sudah Diambil" && statusBayar.value !== "Lunas") {
+      if (statusAmbil.value === "Sudah Diambil" && !bolehAmbil()) {
         alert("Barang hanya dapat diambil setelah pembayaran lunas!");
         statusBayar.focus();
         return false;
@@ -1191,10 +971,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
 
     if (btnConfirmSimpan && formEdit) {
       btnConfirmSimpan.addEventListener("click", function() {
-        if (statusAmbil.value === "Sudah Diambil" && statusBayar.value !== "Lunas") {
-          alert("Barang hanya dapat diambil setelah pembayaran lunas!");
-          return;
-        }
+        if (!validasiFormEdit() || !formEdit.reportValidity()) return;
         btnConfirmSimpan.disabled = true;
         btnConfirmSimpan.textContent = "Menyimpan...";
         formEdit.submit();
@@ -1204,7 +981,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     function hitungTotalBiaya() {
       const jasa = parseInt(inputBiayaJasa?.value || "0", 10) || 0;
       const layanan = inputLayanan?.value || "Reguler";
-      const express = (layanan === "Express") ? 50000 : 0;
+      const express = layanan === layananAwal ? biayaExpressAwal : (layanan === "Express" ? 50000 : 0);
       const sparepart = parseInt(displaySparepart?.getAttribute("data-sparepart") || "0", 10) || 0;
 
       if (displayBiayaExpress) displayBiayaExpress.textContent = formatRupiah(express);
@@ -1212,7 +989,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     }
 
     if (inputBiayaJasa) {
-      inputBiayaJasa.addEventListener("input", hitungTotalBiaya);
+      inputBiayaJasa.addEventListener("input", () => { hitungTotalBiaya(); sinkronStatusPengambilan(true); });
     }
 
     const togglePasswordBtn = document.getElementById("togglePasswordBtn");
@@ -1288,6 +1065,21 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
         });
       });
     }
+    const old = <?= json_encode($oldInput, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+    const chipFields = {kondisi_unit:'#groupKondisiUnit .kondisi-btn', jenis_layanan:'#groupLayanan .layanan-btn'};
+    Object.entries(old).forEach(([key,value]) => {
+      const el=formEdit.elements.namedItem(key);
+      if (!el) return;
+      if (chipFields[key]) {
+        [...document.querySelectorAll(chipFields[key])].find(btn=>btn.dataset.val===value&&!btn.disabled)?.click();
+      } else if (key==='persetujuan_bongkar') {
+        [...formEdit.querySelectorAll('input[name="persetujuan_bongkar"]')].find(r=>r.value===value&&!r.disabled)?.closest('label')?.click();
+      } else if (!el.disabled && !el.readOnly && (el.tagName!=='SELECT' || [...el.options].some(o=>o.value===value&&!o.disabled))) {
+        el.value=value;
+      }
+    });
+    updateAvatar(); hitungTotalBiaya(); sinkronStatusPengambilan();
+    if (<?= json_encode(str_contains($formError,'WhatsApp')) ?>) inputNomorEdit?.focus();
   });
 </script>
 

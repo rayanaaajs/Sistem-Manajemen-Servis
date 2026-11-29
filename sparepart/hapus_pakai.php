@@ -2,6 +2,10 @@
 <?php
 
 require_once __DIR__ . '/../includes/auth.php';
+if (strtolower((string)($_SESSION['role'] ?? '')) !== 'teknisi') {
+    http_response_code(403); exit('Akses hanya untuk teknisi.');
+}
+
 require_once __DIR__ . '/../includes/koneksi.php';
 
 // Hanya menerima request POST.

@@ -29,7 +29,7 @@ try {
     // Hitung jumlah servis yang ditangani karyawan ini
     $stmtServis = $pdo->prepare("
         SELECT 
-            COUNT(*) FILTER (WHERE LOWER(COALESCE(status_pengerjaan, '')) NOT IN ('selesai', 'dibatalkan')) AS aktif,
+            COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(status_pengerjaan, ''))) NOT IN ('selesai', 'dibatalkan')) AS aktif,
             COUNT(*) FILTER (WHERE LOWER(COALESCE(status_pengerjaan, '')) = 'selesai') AS selesai
         FROM servis
         WHERE id_karyawan = :id
@@ -39,7 +39,7 @@ try {
     $total_unit_aktif = (int)($rekap['aktif'] ?? 0);
     $total_unit_selesai = (int)($rekap['selesai'] ?? 0);
 } catch (PDOException $e) {
-    echo "<script>alert('Terjadi kesalahan database: " . addslashes($e->getMessage()) . "'); window.location.href='karyawan.php';</script>";
+    error_log('detail_karyawan.php: '.$e->getMessage()); echo "<script>alert('Gagal memuat karyawan.'); window.location.href='karyawan.php';</script>";
     exit;
 }
 

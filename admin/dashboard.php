@@ -444,7 +444,7 @@ require_once __DIR__ . '/../includes/header.php';
 <!-- TABEL SERVIS -->
 <div class="bg-white-light rounded-3xl p-6 border border-gray-200 mt-6 min-w-0" id="servis-selesai">
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-    <h2 class="text-md font-semibold text-blue-darker tracking-tight">Servis Selesai</h2>
+    <h2 class="text-md font-semibold text-blue-darker tracking-tight">Finalisasi Servis</h2>
     <form method="GET" action="dashboard.php#servis-selesai" class="relative w-full sm:w-60">
       <?php foreach ($parameterRentang as $key => $value): ?>
         <input type="hidden" name="<?= e($key) ?>" value="<?= e($value) ?>">
@@ -454,7 +454,7 @@ require_once __DIR__ . '/../includes/header.php';
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
         </svg>
       </span>
-      <input type="text" id="cariServisSelesai" name="selesai_q" value="<?= e($selesai_cari) ?>" placeholder="Cari Pelanggan" class="w-full pl-10 pr-4 py-2 bg-white-light border border-gray-400 rounded-full text-sm text-gray-600 placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-gray-600 transition">
+      <input type="text" id="cariServisSelesai" name="selesai_q" value="<?= e($selesai_cari) ?>" placeholder="Cari nota, pelanggan, status" class="w-full pl-10 pr-4 py-2 bg-white-light border border-gray-400 rounded-full text-sm text-gray-600 placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-gray-600 transition">
       <button type="submit" class="sr-only">Cari pelanggan</button>
     </form>
   </div>
@@ -526,14 +526,14 @@ require_once __DIR__ . '/../includes/header.php';
         <?php endforeach; ?>
         <?php if (empty($daftar_servis_selesai)): ?>
           <tr>
-            <td colspan="9" class="py-8 px-3 text-center text-gray-500"><?= $selesai_cari !== '' ? 'Tidak ada servis selesai yang sesuai pencarian.' : 'Tidak ada servis selesai yang masih menunggu finalisasi.' ?></td>
+            <td colspan="9" class="py-8 px-3 text-center text-gray-500"><?= $selesai_cari !== '' ? 'Tidak ada finalisasi yang sesuai pencarian.' : 'Tidak ada servis yang menunggu finalisasi.' ?></td>
           </tr>
         <?php endif; ?>
       </tbody>
     </table>
   </div>
   <div class="mt-5 pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-500">
-    <p>Menampilkan <?= $selesai_awal ?>–<?= $selesai_akhir ?> dari <?= $selesai_total ?> servis selesai</p>
+    <p>Menampilkan <?= $selesai_awal ?>–<?= $selesai_akhir ?> dari <?= $selesai_total ?> servis</p>
     <?php if ($selesai_jumlah_halaman > 1): ?>
       <nav class="flex items-center gap-1.5" aria-label="Halaman servis selesai">
         <?php if ($selesai_halaman > 1): ?>

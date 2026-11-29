@@ -1,22 +1,28 @@
 <?php
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
-error_reporting(E_ALL);
-
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/koneksi.php';
+require_once __DIR__ . '/../includes/antrean_rules.php';
+if (strtolower((string) ($_SESSION['role'] ?? '')) !== 'admin') { http_response_code(403); exit('Akses ditolak.'); }
 
-function jsAlertRedirect($pesan, $tujuan = null) {
-    $jsonPesan = json_encode(
-        (string)$pesan,
-        JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE
-    );
-    if ($tujuan !== null) {
-        $jsonTujuan = json_encode($tujuan, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP);
-        echo "<script>alert($jsonPesan); window.location.href = $jsonTujuan;</script>";
-    } else {
-        echo "<script>alert($jsonPesan); window.history.back();</script>";
-    }
+if ($_SERVER['REQUEST_METHOD']==='POST') {
+    sipVerifyCsrf();
+    foreach ($_POST as $value) if (!is_string($value)) { http_response_code(400); exit('Format input tidak valid.'); }
+}
+$formError = '';
+$oldInput = [];
+
+function oldAntrean(string $field): string {
+    global $oldInput;
+    return $oldInput[$field] ?? '';
+}
+
+function oldAntreanHtml(string $field): string {
+    return htmlspecialchars(oldAntrean($field), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function jsAlertRedirect($pesan, $tujuan) {
+    $flags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE;
+    echo '<script>alert(' . json_encode((string)$pesan, $flags) . '); window.location.href=' . json_encode($tujuan, $flags) . ';</script>';
     exit;
 }
 
@@ -39,11 +45,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['ajax_action'] ?? '') === '
     }
 
     try {
+        $no_hp=sipPhone($no_hp);
+        if (sipLength($nama_pelanggan)<2) throw new DomainException('Nama pelanggan minimal 2 karakter.');
+        $pdo->beginTransaction(); sipLock($pdo);
         $cekStmt = $pdo->prepare("
             SELECT id_pelanggan, nama_pelanggan, no_hp, alamat 
             FROM pelanggan 
             WHERE LOWER(TRIM(nama_pelanggan)) = LOWER(:nama)
-               OR TRIM(no_hp) = :no_hp
+               AND TRIM(no_hp) = :no_hp
             LIMIT 1
         ");
         $cekStmt->execute([
@@ -53,6 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['ajax_action'] ?? '') === '
         $existing = $cekStmt->fetch(PDO::FETCH_ASSOC);
 
         if ($existing) {
+            $pdo->commit();
             echo json_encode([
                 'success'        => true,
                 'message'        => 'Data pelanggan sudah terdaftar atas nama ' . $existing['nama_pelanggan'] . '.',
@@ -75,6 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['ajax_action'] ?? '') === '
             'alamat' => $alamat
         ]);
         $newId = $insertStmt->fetchColumn();
+        $pdo->commit();
 
         echo json_encode([
             'success'        => true,
@@ -85,11 +96,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['ajax_action'] ?? '') === '
             'alamat'         => $alamat
         ]);
         exit;
-    } catch (Exception $e) {
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
         error_log('[tambah_antrean.php - AJAX] ' . $e->getMessage());
         echo json_encode([
             'success' => false,
-            'message' => 'Gagal menyimpan pelanggan: ' . $e->getMessage()
+            'message' => $e instanceof DomainException ? $e->getMessage() : 'Gagal menyimpan pelanggan.'
         ]);
         exit;
     }
@@ -117,21 +129,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
     $jenis_layanan      = trim($_POST['jenis_layanan'] ?? '');
     $persetujuan_raw    = trim($_POST['persetujuan_bongkar'] ?? '');
 
-    if ($nama_pelanggan === '' || $no_hp === '' || $alamat === '') {
-        jsAlertRedirect('Data pelanggan (Nama, Nomor WA, Alamat) wajib diisi!');
-    }
-    if ($jenis_barang === '' || $merek_spesifikasi === '' || $kondisi_unit === '') {
-        jsAlertRedirect('Jenis barang, merek & spesifikasi, serta kondisi awal unit wajib diisi!');
-    }
-    if ($keluhan === '' || $id_karyawan <= 0 || $tgl_masuk_input === '' || $jenis_layanan === '' || $persetujuan_raw === '') {
-        jsAlertRedirect('Lengkapi keluhan, teknisi aktif, tanggal masuk, jenis layanan, dan persetujuan bongkar!');
-    }
-
-    // Nilai default sesuai check constraint servis_persetujuan_barang_check ('Ya' / 'Tidak')
-    $persetujuan_bongkar = ($persetujuan_raw === 'tidak_setuju') ? 'Tidak' : 'Ya';
-    $jenis_layanan_clean = ($jenis_layanan === 'Express') ? 'Express' : 'Reguler';
-
     try {
+        if ($nama_pelanggan === '' || $no_hp === '' || $alamat === '') {
+            throw new DomainException('Data pelanggan (Nama, Nomor WA, Alamat) wajib diisi!');
+        }
+        if ($jenis_barang === '' || $merek_spesifikasi === '' || $kondisi_unit === '') {
+            throw new DomainException('Jenis barang, merek & spesifikasi, serta kondisi awal unit wajib diisi!');
+        }
+        if ($keluhan === '' || $id_karyawan <= 0 || $tgl_masuk_input === '' || $jenis_layanan === '' || $persetujuan_raw === '') {
+            throw new DomainException('Lengkapi keluhan, teknisi aktif, tanggal masuk, jenis layanan, dan persetujuan bongkar!');
+        }
+
+        // Nilai default sesuai check constraint servis_persetujuan_barang_check ('Ya' / 'Tidak')
+        $persetujuan_bongkar = ($persetujuan_raw === 'tidak_setuju') ? 'Tidak' : 'Ya';
+        $jenis_layanan_clean = ($jenis_layanan === 'Express') ? 'Express' : 'Reguler';
+
+        $no_hp=sipPhone($no_hp);
+        $validDate=sipTanggal($tgl_masuk_input);
+        if (sipLength($nama_pelanggan)<2 || !in_array($kondisi_unit,['Hidup','Mati','Blank'],true) || !in_array($jenis_layanan,['Reguler','Express'],true) || !in_array($persetujuan_raw,['setuju','tidak_setuju'],true)) throw new DomainException('Data antrean tidak valid.');
+        if ($id_pelanggan!=='' && !preg_match('/^[0-9]+$/D',$id_pelanggan)) throw new DomainException('ID pelanggan tidak valid.');
+        if (!preg_match('/^[1-9][0-9]*$/D',sipPost('id_karyawan'))) throw new DomainException('ID teknisi tidak valid.');
         // Baca definisi check constraint servis_persetujuan_barang_check agar 100% cocok dengan kapitalisasi di Supabase
         $stmtCheck = $pdo->query("
             SELECT pg_get_constraintdef(oid) 
@@ -160,7 +177,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
         }
 
         $pdo->beginTransaction();
-        $pdo->query("SELECT pg_advisory_xact_lock(731503, 1)")->closeCursor();
+        sipLock($pdo);
+        sipTeknisi($pdo,$id_karyawan);
 
         if ($id_pelanggan === '' || (int)$id_pelanggan <= 0) {
             $cekPel = $pdo->prepare("
@@ -191,18 +209,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
             }
         } else {
             $id_pelanggan = (int)$id_pelanggan;
+            $check=$pdo->prepare('SELECT nama_pelanggan,no_hp,alamat FROM pelanggan WHERE id_pelanggan=:id FOR SHARE');
+            $check->execute(['id'=>$id_pelanggan]);
+            $pel=$check->fetch(PDO::FETCH_ASSOC);
+            if (!$pel || strcasecmp(trim($pel['nama_pelanggan']),$nama_pelanggan)!==0 || sipPhone($pel['no_hp'])!==$no_hp || trim($pel['alamat'])!==$alamat) throw new DomainException('Data pelanggan tidak sesuai pilihan. Pilih kembali pelanggan.');
         }
 
         // Generate Nomor Nota Permanen: SC-0001, SC-0002, dst.
-        $stmtMaxNota = $pdo->query("
-            SELECT COALESCE(MAX(CAST(NULLIF(regexp_replace(no_nota, '[^0-9]', '', 'g'), '') AS INTEGER)), 0)
-            FROM servis
-        ");
-        $nextNumber = ((int)$stmtMaxNota->fetchColumn()) + 1;
+        $nextNumber = (int)$pdo->query("SELECT nextval('public.sipasti_no_nota_seq')")->fetchColumn();
         $no_nota = 'SC-' . str_pad((string)$nextNumber, 4, '0', STR_PAD_LEFT);
 
         // Waktu masuk & estimasi default +3 hari pengerjaan
-        $validDate = strtotime($tgl_masuk_input) ? date('Y-m-d', strtotime($tgl_masuk_input)) : date('Y-m-d');
         $tanggal_masuk = $validDate . ' ' . date('H:i:s');
         $estimasi_pengambilan = date('Y-m-d H:i:s', strtotime($tanggal_masuk . ' +3 days'));
 
@@ -288,18 +305,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
             'keterangan'        => 'Unit diterima oleh admin dan masuk antrean servis (' . $jenis_layanan_clean . ').',
             'waktu_update'      => $tanggal_masuk,
             'status_pengerjaan' => $status_awal,
-            'id_karyawan'       => $id_karyawan
+            'id_karyawan'       => (int)$_SESSION['user_id']
         ]);
 
         $pdo->commit();
 
         jsAlertRedirect('Antrean berhasil ditambahkan! Nomor Nota: ' . $no_nota, 'antrean.php');
-    } catch (Exception $e) {
+    } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
         error_log('[tambah_antrean.php - INSERT] ' . $e->getMessage());
-        jsAlertRedirect('Gagal menyimpan antrean: ' . $e->getMessage());
+        $formError = $e instanceof DomainException ? $e->getMessage() : 'Gagal menyimpan antrean. Silakan coba lagi.';
+        // Nilai hanya digunakan pada respons ini, tidak disimpan ke session/localStorage.
+        foreach (['id_pelanggan', 'pelanggan', 'nomor', 'alamat', 'jenis_barang',
+                  'merek_spesifikasi', 'kelengkapan', 'kondisi_unit', 'password_perangkat',
+                  'keluhan', 'catatan_awal', 'id_karyawan', 'tgl_masuk', 'jenis_layanan',
+                  'persetujuan_bongkar'] as $field) {
+            $oldInput[$field] = $_POST[$field] ?? '';
+        }
+        http_response_code($e instanceof DomainException ? 422 : 500);
     }
 }
 
@@ -336,9 +361,9 @@ try {
         ORDER BY aktif DESC, sedang_dikerjakan ASC, express_siap ASC, aktif_total ASC, k.nama_karyawan ASC, k.id_karyawan ASC
     ");
     $teknisi_aktif_list = $stmtTek->fetchAll(PDO::FETCH_ASSOC);
-} catch (Exception $e) {
+} catch (Throwable $e) {
     error_log('[tambah_antrean.php - SELECT] ' . $e->getMessage());
-    $msgLoad = json_encode('Gagal memuat data referensi: ' . $e->getMessage(), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE);
+    $msgLoad = json_encode('Gagal memuat data referensi.', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE);
     echo "<script>alert($msgLoad);</script>";
 }
 
@@ -355,6 +380,12 @@ require_once __DIR__ . '/../includes/helpers.php';
         }
       </style>
 
+      <?php if ($formError !== ''): ?>
+        <div role="alert" class="mb-5 rounded-2xl border border-gray-200 bg-white-light px-5 py-4 text-sm font-medium text-danger-dark">
+          <?= e($formError) ?> Data yang sudah diisi tetap tersedia. Periksa kembali input yang perlu diperbaiki.
+        </div>
+      <?php endif; ?>
+
       <!-- FORM 3 KOLOM -->
       <form
         action="tambah_antrean.php"
@@ -363,6 +394,7 @@ require_once __DIR__ . '/../includes/helpers.php';
         id="formTambahAntrean"
         class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch"
       >
+        <input type="hidden" name="csrf_admin_antrean" value="<?= e(sipCsrf()) ?>">
         <input type="text" name="fake_user" style="display:none" tabindex="-1" autocomplete="username" />
         <input type="password" name="fake_pass" style="display:none" tabindex="-1" autocomplete="new-password" />
 
@@ -378,7 +410,7 @@ require_once __DIR__ . '/../includes/helpers.php';
               </span>
             </div>
 
-            <input type="hidden" name="id_pelanggan" id="idPelangganInput" value="" />
+            <input type="hidden" name="id_pelanggan" id="idPelangganInput" value="<?= oldAntreanHtml('id_pelanggan') ?>" />
 
             <div class="space-y-5 lg:space-y-6">
               <div>
@@ -387,7 +419,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                   type="text"
                   name="pelanggan"
                   id="inputNamaPelanggan"
-                  value=""
+                  value="<?= oldAntreanHtml('pelanggan') ?>"
                   autocomplete="off"
                   required
                   placeholder="Masukkan nama pelanggan"
@@ -401,7 +433,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                   type="tel"
                   name="nomor"
                   id="inputNomorPelanggan"
-                  value=""
+                  value="<?= oldAntreanHtml('nomor') ?>"
                   autocomplete="off"
                   required
                   placeholder="Masukkan Nomor Whatsapp"
@@ -415,7 +447,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                   type="text"
                   name="alamat"
                   id="inputAlamatPelanggan"
-                  value=""
+                  value="<?= oldAntreanHtml('alamat') ?>"
                   autocomplete="off"
                   required
                   placeholder="Masukkan Alamat Pelanggan"
@@ -449,7 +481,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                 <input
                   type="text"
                   name="jenis_barang"
-                  value=""
+                  value="<?= oldAntreanHtml('jenis_barang') ?>"
                   autocomplete="off"
                   required
                   placeholder="Masukkan jenis barang"
@@ -462,7 +494,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                 <input
                   type="text"
                   name="merek_spesifikasi"
-                  value=""
+                  value="<?= oldAntreanHtml('merek_spesifikasi') ?>"
                   autocomplete="off"
                   required
                   placeholder="Masukkan merek dan spesifikasi"
@@ -475,7 +507,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                 <input
                   type="text"
                   name="kelengkapan"
-                  value=""
+                  value="<?= oldAntreanHtml('kelengkapan') ?>"
                   autocomplete="off"
                   placeholder="Masukkan kelengkapan barang"
                   class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition"
@@ -511,7 +543,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                   type="hidden"
                   name="kondisi_unit"
                   id="inputKondisiUnit"
-                  value=""
+                  value="<?= oldAntreanHtml('kondisi_unit') ?>"
                 />
               </div>
 
@@ -522,7 +554,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                     type="password"
                     id="passwordPerangkat"
                     name="password_perangkat"
-                    value=""
+                    value="<?= oldAntreanHtml('password_perangkat') ?>"
                     autocomplete="new-password"
                     placeholder="Masukkan password perangkat (opsional)"
                     class="w-full pl-4 pr-12 py-3.5 rounded-2xl border border-white-active bg-white-light text-sm text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition"
@@ -560,7 +592,7 @@ require_once __DIR__ . '/../includes/helpers.php';
               <input
                 type="text"
                 name="keluhan"
-                value=""
+                value="<?= oldAntreanHtml('keluhan') ?>"
                 autocomplete="off"
                 required
                 placeholder="Masukkan keluhan kerusakan"
@@ -573,7 +605,7 @@ require_once __DIR__ . '/../includes/helpers.php';
               <input
                 type="text"
                 name="catatan_awal"
-                value=""
+                value="<?= oldAntreanHtml('catatan_awal') ?>"
                 autocomplete="off"
                 placeholder="Kondisi barang sebelum di servis"
                 class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition"
@@ -590,9 +622,9 @@ require_once __DIR__ . '/../includes/helpers.php';
                     required
                     class="w-full pl-9 pr-8 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker appearance-none focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition cursor-pointer"
                   >
-                    <option value="" selected>Pilih Teknisi</option>
+                    <option value="" <?= oldAntrean('id_karyawan') === '' ? 'selected' : '' ?>>Pilih Teknisi</option>
                     <?php foreach ($teknisi_aktif_list as $idxTek => $tek): ?>
-                      <option value="<?= (int)$tek['id_karyawan'] ?>" data-nama="<?= htmlspecialchars($tek['nama_karyawan']) ?>">
+                      <option value="<?= (int)$tek['id_karyawan'] ?>" data-nama="<?= htmlspecialchars($tek['nama_karyawan']) ?>" <?= oldAntrean('id_karyawan') === (string) $tek['id_karyawan'] ? 'selected' : '' ?>>
                         <?= htmlspecialchars($tek['nama_karyawan']) ?> (<?= (int)$tek['aktif_total'] ?> aktif, <?= (int)$tek['express_siap'] ?> Express, <?= (int)$tek['sedang_dikerjakan'] ?> dikerjakan)<?= $idxTek === 0 && (int)$tek['aktif'] === 1 ? ' - Rekomendasi' : '' ?>
                       </option>
                     <?php endforeach; ?>
@@ -618,7 +650,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                 <input
                   type="date"
                   name="tgl_masuk"
-                  value=""
+                  value="<?= oldAntreanHtml('tgl_masuk') ?>"
                   required
                   class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition cursor-pointer"
                 />
@@ -652,7 +684,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                 type="hidden"
                 name="jenis_layanan"
                 id="inputJenisLayanan"
-                value=""
+                value="<?= oldAntreanHtml('jenis_layanan') ?>"
               />
             </div>
 
@@ -666,6 +698,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                     type="radio"
                     name="persetujuan_bongkar"
                     value="setuju"
+                    <?= oldAntrean('persetujuan_bongkar') === 'setuju' ? 'checked' : '' ?>
                     class="sr-only"
                   />
                   <div
@@ -682,6 +715,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                     type="radio"
                     name="persetujuan_bongkar"
                     value="tidak_setuju"
+                    <?= oldAntrean('persetujuan_bongkar') === 'tidak_setuju' ? 'checked' : '' ?>
                     class="sr-only"
                   />
                   <div
@@ -793,12 +827,26 @@ require_once __DIR__ . '/../includes/helpers.php';
           const badgeTerdaftar      = document.getElementById("badgePelangganTerdaftar");
           const wrapperBtnPelanggan = document.getElementById("wrapperBtnTambahPelanggan");
 
-          let isAutoFilled = false;
+          let isAutoFilled = daftarPelanggan.some(
+            p => String(p.id_pelanggan) === idPelangganInput.value
+          );
+          badgeTerdaftar.classList.toggle("hidden", !isAutoFilled);
 
-          if (formTambah) {
-            formTambah.reset();
-            idPelangganInput.value = "";
+          // Validasi awal mengikuti aturan sipPhone() pada backend.
+          function validasiNomor() {
+            const nomor = nomorInput.value.replace(/[\s\-()+]/g, "");
+            const valid = /^(08|62)[0-9]{8,13}$/.test(nomor);
+            nomorInput.setCustomValidity(valid ? "" : "Nomor WhatsApp tidak valid. Gunakan awalan 08 atau 62 (10–15 digit angka).");
+            return valid;
           }
+          nomorInput.addEventListener("input", () => nomorInput.setCustomValidity(""));
+          formTambah.addEventListener("submit", (event) => {
+            if (!validasiNomor()) {
+              event.preventDefault();
+              nomorInput.reportValidity();
+              nomorInput.focus();
+            }
+          });
 
           function updateTombolTambahPelanggan() {
             const nama   = namaInput.value.trim();
@@ -813,6 +861,8 @@ require_once __DIR__ . '/../includes/helpers.php';
             }
           }
 
+          updateTombolTambahPelanggan();
+
           if (namaInput) {
             namaInput.addEventListener("input", function () {
               const ketikanNama = this.value.trim().toLowerCase();
@@ -824,6 +874,7 @@ require_once __DIR__ . '/../includes/helpers.php';
               if (matchNama) {
                 idPelangganInput.value = matchNama.id_pelanggan;
                 nomorInput.value       = matchNama.no_hp || "";
+                nomorInput.setCustomValidity("");
                 alamatInput.value      = matchNama.alamat || "";
                 isAutoFilled           = true;
 
@@ -897,6 +948,12 @@ require_once __DIR__ . '/../includes/helpers.php';
                 return;
               }
 
+              if (!validasiNomor()) {
+                nomorInput.reportValidity();
+                nomorInput.focus();
+                return;
+              }
+
               document.getElementById("previewNamaPelanggan").textContent   = nama;
               document.getElementById("previewNomorPelanggan").textContent  = nomor;
               document.getElementById("previewAlamatPelanggan").textContent = alamat;
@@ -922,6 +979,7 @@ require_once __DIR__ . '/../includes/helpers.php';
               try {
                 const formData = new FormData();
                 formData.append("ajax_action", "tambah_pelanggan");
+                formData.append("csrf_admin_antrean", document.querySelector('input[name="csrf_admin_antrean"]').value);
                 formData.append("nama_pelanggan", nama);
                 formData.append("no_hp", nomor);
                 formData.append("alamat", alamat);
@@ -1065,6 +1123,15 @@ require_once __DIR__ . '/../includes/helpers.php';
               if (currentRadio) currentRadio.checked = true;
             });
           });
+
+          // Pulihkan tampilan pilihan dari nilai form yang dirender PHP.
+          Array.from(kondisiBtns).find(btn => btn.dataset.val === inputKondisi.value)?.click();
+          Array.from(layananBtns).find(btn => btn.dataset.val === inputLayanan.value)?.click();
+          Array.from(persetujuanCards).find(card => card.querySelector('input[type="radio"]')?.checked)?.click();
+          if (selectTeknisi) selectTeknisi.dispatchEvent(new Event("change"));
+          <?php if ($formError === 'Nomor WhatsApp tidak valid.'): ?>
+            nomorInput.focus();
+          <?php endif; ?>
         });
       </script>
 

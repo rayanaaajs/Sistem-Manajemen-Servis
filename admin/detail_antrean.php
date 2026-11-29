@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/koneksi.php';
+require_once __DIR__ . '/../includes/antrean_rules.php';
 
 if (strtolower((string) ($_SESSION['role'] ?? '')) !== 'admin') {
   http_response_code(403);
@@ -57,18 +58,18 @@ try {
   }
 
   $stmtSp = $pdo->prepare("
-        SELECT ds.*, sp.*
+        SELECT ds.jumlah_dipakai, ds.harga_satuan, ds.subtotal_harga, sp.nama_sparepart
         FROM detail_servis ds
-        JOIN sparepart sp ON ds.id_sparepart = sp.id_sparepart
+        LEFT JOIN sparepart sp ON ds.id_sparepart = sp.id_sparepart
         WHERE ds.no_nota = :nota
     ");
   $stmtSp->execute(['nota' => $no_nota]);
   $rawSp = $stmtSp->fetchAll(PDO::FETCH_ASSOC);
 
   foreach ($rawSp as $sp) {
-    $qty   = (int)($sp['jumlah'] ?? $sp['qty'] ?? 1);
-    $harga = (int)($sp['harga_jual'] ?? $sp['harga'] ?? $sp['harga_satuan'] ?? 0);
-    $sub   = (int)($sp['subtotal'] ?? ($qty * $harga));
+    $qty   = (int)($sp['jumlah_dipakai'] ?? 0);
+    $harga = (int)($sp['harga_satuan'] ?? 0);
+    $sub   = (float)($sp['subtotal_harga'] ?? ($qty * $harga));
     $namaSp = $sp['nama_sparepart'] ?? $sp['nama_barang'] ?? 'Sparepart';
 
     $daftar_sparepart_terpakai[] = [
@@ -110,7 +111,7 @@ $kondisi_val     = $data['kondisi_awal_unit'] ?: 'Hidup';
 $layanan_val     = $data['jenis_layanan'] ?: 'Reguler';
 $persetujuan_val = (stripos((string)($data['persetujuan_bongkar'] ?? ''), 'tidak') !== false) ? 'tidak_setuju' : 'setuju';
 $biaya_jasa_val  = (int)($data['biaya_jasa'] ?? 0);
-$biaya_exp_val   = ($layanan_val === 'Express') ? 50000 : 0;
+$biaya_exp_val   = (int)($data['biaya_urgent'] ?? 0);
 $total_biaya_val = $biaya_jasa_val + $biaya_exp_val + $total_sparepart;
 
 $nama_teknisi = $data['nama_karyawan'] ?? '-';
@@ -120,10 +121,14 @@ if (count($partsTek) > 1 && !empty($partsTek[1])) {
   $inisialTek = strtoupper($partsTek[0][0] . $partsTek[1][0]);
 }
 
+$data['sparepart_total'] = $total_sparepart;
+if (sipTutup($data)) { $dariRiwayat = true; $dariDashboard = false; $urlKembali = 'riwayat.php'; }
+elseif (sipTerminal($data)) { $dariRiwayat = false; $dariDashboard = true; $urlKembali = $urlDashboard; }
+else { $dariRiwayat = false; if (!$dariDashboard) $urlKembali = 'antrean.php'; }
 $page_title = $dariRiwayat ? 'Detail Riwayat' : 'Detail Antrean';
 $active_menu = $dariRiwayat ? 'riwayat' : ($dariDashboard ? 'dashboard' : 'antrean');
 $flashDashboard = null;
-if ($dariDashboard) {
+if ($dariDashboard || $data['status_pengerjaan'] === 'Menunggu Persetujuan') {
   $flashDashboard = $_SESSION['flash_dashboard'] ?? null;
   unset($_SESSION['flash_dashboard']);
   if (empty($_SESSION['csrf_persetujuan'])) $_SESSION['csrf_persetujuan'] = bin2hex(random_bytes(32));
@@ -487,7 +492,7 @@ $status_tampil_detail = match (strtolower(trim($status_val))) {
       </div>
     </div>
 
-    <?php if ($dariDashboard && $data['status_pengerjaan'] === 'Menunggu Persetujuan' && trim((string) ($data['persetujuan_pelanggan'] ?? '')) === ''): ?>
+    <?php if ($data['status_pengerjaan'] === 'Menunggu Persetujuan' && trim((string) ($data['persetujuan_pelanggan'] ?? '')) === ''): ?>
       <section class="mt-6 rounded-2xl border border-warning-light-active bg-white-light-hover p-4">
         <h3 class="mb-2 text-sm font-bold text-blue-darker">Konfirmasi Pelanggan</h3>
         <p class="mb-4 text-xs text-gray-500">Hubungi pelanggan terlebih dahulu, lalu catat keputusan yang disampaikan.</p>
@@ -510,7 +515,7 @@ $status_tampil_detail = match (strtolower(trim($status_val))) {
           </div>
         </form>
       </section>
-    <?php elseif ($dariDashboard && $data['status_pengerjaan'] === 'Menunggu Persetujuan'): ?>
+    <?php elseif ($data['status_pengerjaan'] === 'Menunggu Persetujuan'): ?>
       <p class="mt-4 text-xs font-medium text-blue-darker">Keputusan pelanggan: <?= e($data['persetujuan_pelanggan']) ?></p>
     <?php endif; ?>
 
@@ -524,7 +529,7 @@ $status_tampil_detail = match (strtolower(trim($status_val))) {
         <a
           href="<?= e('edit_antrean.php?' . http_build_query(['nota' => $data['no_nota']] + ($dariDashboard ? ['from' => 'dashboard'] + $parameterDashboard : []))) ?>"
           class="px-8 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-sm font-semibold transition text-center cursor-pointer">
-          Edit Antrean
+          <?= sipTerminal($data) ? 'Finalisasi' : 'Edit Antrean' ?>
         </a>
       <?php endif; ?>
     </div>

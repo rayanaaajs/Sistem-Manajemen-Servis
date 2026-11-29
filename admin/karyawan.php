@@ -3,6 +3,8 @@ require_once __DIR__ . '/../includes/auth.php';
 // Panggil koneksi database
 require_once __DIR__ . '/../includes/koneksi.php'; 
 
+require_once __DIR__ . '/../includes/master_rules.php';
+masterAdmin();
 $page_title = 'Karyawan';
 $active_menu = 'karyawan';
 $search_placeholder = 'Cari Karyawan...';
@@ -16,7 +18,9 @@ $karyawan_list = [];
 
 try {
     // 1. Ambil seluruh data dari tabel karyawan di Supabase
-    $stmt = $pdo->query("SELECT * FROM karyawan ORDER BY id_karyawan ASC");
+    $stmt = $pdo->query("SELECT k.*, COALESCE(b.unit_aktif,0) AS unit_aktif,
+      CASE WHEN EXISTS(SELECT 1 FROM servis s WHERE s.id_karyawan=k.id_karyawan) OR EXISTS(SELECT 1 FROM tracking_servis t WHERE t.id_karyawan=k.id_karyawan) THEN 1 ELSE 0 END AS pernah
+      FROM karyawan k LEFT JOIN (SELECT id_karyawan, COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(status_pengerjaan,''))) NOT IN ('selesai','dibatalkan')) AS unit_aktif FROM servis GROUP BY id_karyawan) b ON b.id_karyawan=k.id_karyawan ORDER BY k.id_karyawan ASC");
     $data_db = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     // 2. Ubah format data dari database agar cocok dengan tabel HTML
@@ -32,13 +36,14 @@ try {
             'nama'     => $row['nama_karyawan'],
             'username' => $row['username'],
             'peran'    => $row['peran'],
-            'unit'     => '0 unit', 
+            'unit'     => strtolower($row['peran']) === 'admin' ? '-' : (int)$row['unit_aktif'].' unit',
+            'boleh_hapus' => masterCanDeleteKaryawan($row), 
             'status'   => $status_db,
             'inisial'  => $inisial
         ];
     }
 } catch (PDOException $e) {
-    echo "<script>alert('Gagal mengambil data dari database: " . addslashes($e->getMessage()) . "');</script>";
+    error_log('karyawan.php: '.$e->getMessage()); echo '<script>alert("Gagal memuat data karyawan.");</script>'; 
 }
 
 // Hitung total karyawan untuk UI
@@ -158,11 +163,13 @@ $total_karyawan = count($karyawan_list);
                     <a href="detail_karyawan.php?id=<?= $row['id'] ?>" class="px-3.5 py-2 rounded-full bg-tosca-dark hover:bg-tosca-dark-hover text-white-light text-xs font-semibold transition cursor-pointer">
                       Detail
                     </a>
+                    <?php if ($row['boleh_hapus']): ?>
                     <button type="button" 
-                            onclick="bukaModalHapusKaryawan(<?= htmlspecialchars(json_encode($row['nama']), ENT_QUOTES) ?>, <?= htmlspecialchars(json_encode('hapus_karyawan.php?id=' . $row['id']), ENT_QUOTES) ?>)"
+                            onclick="bukaModalHapusKaryawan(<?= htmlspecialchars(json_encode($row['nama']), ENT_QUOTES) ?>, <?= (int)$row['id'] ?>)"
                             class="px-3.5 py-2 rounded-full border border-danger text-danger hover:bg-danger hover:text-white-light text-xs font-semibold transition cursor-pointer">
                       Hapus
                     </button>
+                    <?php endif; ?>
                   </div>
                 </td>
               </tr>
@@ -211,14 +218,16 @@ $total_karyawan = count($karyawan_list);
         </p>
         
         <!-- Tombol Batal & Ya, Hapus -->
-        <div class="flex items-center justify-center gap-3">
+        <form method="POST" action="hapus_karyawan.php" class="flex items-center justify-center gap-3">
+          <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
+          <input type="hidden" name="id" id="idHapusKaryawan">
           <button type="button" onclick="tutupModalHapusKaryawan()" class="w-full rounded-full border border-gray-300 py-3 text-sm font-semibold text-blue-darker hover:bg-gray-50 transition cursor-pointer">
             Batal
           </button>
-          <a id="linkHapusKaryawan" href="#" class="w-full rounded-full bg-danger py-3 text-sm font-semibold text-white-light hover:bg-danger-dark transition cursor-pointer">
+          <button type="submit" id="linkHapusKaryawan" class="w-full rounded-full bg-danger py-3 text-sm font-semibold text-white-light hover:bg-danger-dark transition cursor-pointer">
             Ya, Hapus
-          </a>
-        </div>
+          </button>
+        </form>
 
       </div>
     </div>
@@ -384,9 +393,9 @@ $total_karyawan = count($karyawan_list);
       });
 
       // Fungsi Buka Modal Hapus
-      function bukaModalHapusKaryawan(nama, link) {
+      function bukaModalHapusKaryawan(nama, id) {
         document.getElementById('namaKaryawanHapus').textContent = nama;
-        document.getElementById('linkHapusKaryawan').href = link;
+        document.getElementById('idHapusKaryawan').value = id;
         
         const modal = document.getElementById('modalHapusKaryawan');
         modal.style.display = 'flex';

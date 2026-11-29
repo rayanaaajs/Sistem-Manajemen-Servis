@@ -2,6 +2,10 @@
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/koneksi.php';
 
+require_once __DIR__ . '/../includes/master_rules.php';
+masterAdmin();
+$formError=''; $oldPelanggan=[];
+
 function jsAlertRedirectPelanggan($pesan, $url = 'pelanggan.php') {
     $jsonPesan = json_encode((string)$pesan, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE);
     $jsonUrl   = json_encode((string)$url, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP);
@@ -9,161 +13,33 @@ function jsAlertRedirectPelanggan($pesan, $url = 'pelanggan.php') {
     exit;
 }
 
-function jsAlertBackPelanggan($pesan) {
-    $jsonPesan = json_encode((string)$pesan, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE);
-    echo "<script>alert($jsonPesan); window.history.back();</script>";
-    exit;
-}
-
-// ==============================================================================
-// 1. PROSES CRUD PELANGGAN KE SUPABASE (TAMBAH, EDIT, HAPUS)
-// ==============================================================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $aksi = trim($_POST['aksi'] ?? '');
-
-    // --- A. TAMBAH PELANGGAN BARU ---
-    if ($aksi === 'tambah') {
-        $nama_pelanggan = trim($_POST['nama_pelanggan'] ?? '');
-        $no_hp          = preg_replace('/[\s\-\(\)\+]/', '', trim($_POST['no_hp'] ?? ''));
-        $alamat         = trim($_POST['alamat'] ?? '');
-
-        if ($nama_pelanggan === '' || mb_strlen($nama_pelanggan) < 2) {
-            jsAlertBackPelanggan('Nama pelanggan wajib diisi (minimal 2 karakter)!');
+    masterVerify();
+    try {
+        $aksi=masterPost('aksi');
+        if (!in_array($aksi,['tambah','edit','hapus'],true)) throw new DomainException('Aksi tidak valid.');
+        if ($aksi !== 'hapus') {
+            foreach (['nama_pelanggan','no_hp','alamat','id_pelanggan'] as $key) $oldPelanggan[$key]=masterPost($key);
+            $oldPelanggan['aksi']=$aksi;
+            $id=$aksi==='tambah'?0:masterId($_POST['id_pelanggan'] ?? null);
+            masterSavePelanggan($pdo,$id,$oldPelanggan['nama_pelanggan'],$oldPelanggan['no_hp'],$oldPelanggan['alamat']);
+            jsAlertRedirectPelanggan('Data pelanggan berhasil disimpan.');
         }
-        if (!preg_match('/^(08|62)[0-9]{8,13}$/', $no_hp)) {
-            jsAlertBackPelanggan('Nomor WhatsApp tidak valid! Gunakan awalan 08 atau 62 (10–15 digit angka).');
-        }
-        if ($alamat === '') {
-            jsAlertBackPelanggan('Alamat pelanggan wajib diisi!');
-        }
-
-        try {
-            // Cek duplikasi nomor HP agar tidak terjadi data ganda
-            $stmtCek = $pdo->prepare("SELECT nama_pelanggan FROM pelanggan WHERE no_hp = :no_hp LIMIT 1");
-            $stmtCek->execute(['no_hp' => $no_hp]);
-            $existingNama = $stmtCek->fetchColumn();
-
-            if ($existingNama !== false) {
-                jsAlertBackPelanggan("Nomor HP $no_hp sudah terdaftar atas nama \"$existingNama\"!");
-            }
-
-            $stmtIns = $pdo->prepare("
-                INSERT INTO pelanggan (nama_pelanggan, no_hp, alamat)
-                VALUES (:nama, :no_hp, :alamat)
-            ");
-
-            try {
-                $stmtIns->execute([
-                    'nama'   => $nama_pelanggan,
-                    'no_hp'  => $no_hp,
-                    'alamat' => $alamat
-                ]);
-            } catch (PDOException $eSeq) {
-                // Auto-sinkron sequence PostgreSQL jika ID sebelumnya di-seed manual
-                if ($eSeq->getCode() === '23505') {
-                    $pdo->exec("
-                        SELECT setval(
-                            pg_get_serial_sequence('pelanggan', 'id_pelanggan'),
-                            COALESCE((SELECT MAX(id_pelanggan) FROM pelanggan), 0) + 1,
-                            false
-                        )
-                    ");
-                    $stmtIns->execute([
-                        'nama'   => $nama_pelanggan,
-                        'no_hp'  => $no_hp,
-                        'alamat' => $alamat
-                    ]);
-                } else {
-                    throw $eSeq;
-                }
-            }
-
-            jsAlertRedirectPelanggan("Pelanggan \"$nama_pelanggan\" berhasil ditambahkan!");
-        } catch (PDOException $e) {
-            jsAlertBackPelanggan('Gagal menambah pelanggan: ' . $e->getMessage());
-        }
-    }
-
-    // --- B. EDIT DATA PELANGGAN ---
-    if ($aksi === 'edit') {
-        $id_pelanggan   = (int)($_POST['id_pelanggan'] ?? 0);
-        $nama_pelanggan = trim($_POST['nama_pelanggan'] ?? '');
-        $no_hp          = preg_replace('/[\s\-\(\)\+]/', '', trim($_POST['no_hp'] ?? ''));
-        $alamat         = trim($_POST['alamat'] ?? '');
-
-        if ($id_pelanggan <= 0) {
-            jsAlertBackPelanggan('ID pelanggan tidak valid!');
-        }
-        if ($nama_pelanggan === '' || mb_strlen($nama_pelanggan) < 2) {
-            jsAlertBackPelanggan('Nama pelanggan wajib diisi (minimal 2 karakter)!');
-        }
-        if (!preg_match('/^(08|62)[0-9]{8,13}$/', $no_hp)) {
-            jsAlertBackPelanggan('Nomor WhatsApp tidak valid! Gunakan awalan 08 atau 62 (10–15 digit angka).');
-        }
-        if ($alamat === '') {
-            jsAlertBackPelanggan('Alamat pelanggan wajib diisi!');
-        }
-
-        try {
-            // Pastikan nomor HP tidak bentrok dengan pelanggan lain
-            $stmtCek = $pdo->prepare("
-                SELECT nama_pelanggan 
-                FROM pelanggan 
-                WHERE no_hp = :no_hp AND id_pelanggan <> :id 
-                LIMIT 1
-            ");
-            $stmtCek->execute(['no_hp' => $no_hp, 'id' => $id_pelanggan]);
-            $existingNama = $stmtCek->fetchColumn();
-
-            if ($existingNama !== false) {
-                jsAlertBackPelanggan("Nomor HP $no_hp sudah digunakan oleh pelanggan \"$existingNama\"!");
-            }
-
-            $stmtUpd = $pdo->prepare("
-                UPDATE pelanggan
-                SET nama_pelanggan = :nama,
-                    no_hp          = :no_hp,
-                    alamat         = :alamat
-                WHERE id_pelanggan = :id
-            ");
-            $stmtUpd->execute([
-                'nama'   => $nama_pelanggan,
-                'no_hp'  => $no_hp,
-                'alamat' => $alamat,
-                'id'     => $id_pelanggan
-            ]);
-
-            jsAlertRedirectPelanggan("Data pelanggan \"$nama_pelanggan\" berhasil diperbarui!");
-        } catch (PDOException $e) {
-            jsAlertBackPelanggan('Gagal memperbarui pelanggan: ' . $e->getMessage());
-        }
-    }
-
-    // --- C. HAPUS DATA PELANGGAN ---
-    if ($aksi === 'hapus') {
-        $id_pelanggan = (int)($_POST['id_pelanggan'] ?? 0);
-
-        if ($id_pelanggan <= 0) {
-            jsAlertBackPelanggan('ID pelanggan tidak valid!');
-        }
-
-        try {
-            // Cek apakah pelanggan masih terhubung dengan nota servis
-            $stmtCekServis = $pdo->prepare("SELECT COUNT(*) FROM servis WHERE id_pelanggan = :id");
-            $stmtCekServis->execute(['id' => $id_pelanggan]);
-            $jumlahServis = (int)$stmtCekServis->fetchColumn();
-
-            if ($jumlahServis > 0) {
-                jsAlertRedirectPelanggan("Pelanggan tidak dapat dihapus karena masih memiliki $jumlahServis data nota servis!");
-            }
-
-            $stmtDel = $pdo->prepare("DELETE FROM pelanggan WHERE id_pelanggan = :id");
-            $stmtDel->execute(['id' => $id_pelanggan]);
-
-            jsAlertRedirectPelanggan('Data pelanggan berhasil dihapus!');
-        } catch (PDOException $e) {
-            jsAlertRedirectPelanggan('Gagal menghapus pelanggan: ' . $e->getMessage());
-        }
+        $id=masterId($_POST['id_pelanggan'] ?? null);
+        $pdo->beginTransaction(); sipLock($pdo);
+        $stmt=$pdo->prepare('SELECT id_pelanggan FROM pelanggan WHERE id_pelanggan=:id FOR UPDATE');
+        $stmt->execute(['id'=>$id]); $row=$stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) throw new DomainException('Pelanggan tidak ditemukan.');
+        $stmt=$pdo->prepare('SELECT 1 FROM servis WHERE id_pelanggan=:id LIMIT 1'); $stmt->execute(['id'=>$id]);
+        if ($stmt->fetchColumn()) throw new DomainException('Pelanggan pernah melakukan servis dan tidak dapat dihapus.');
+        $stmt=$pdo->prepare('DELETE FROM pelanggan WHERE id_pelanggan=:id'); $stmt->execute(['id'=>$id]);
+        if ($stmt->rowCount()!==1) throw new DomainException('Pelanggan tidak ditemukan.');
+        $pdo->commit(); jsAlertRedirectPelanggan('Data pelanggan berhasil dihapus.');
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        error_log('pelanggan.php: '.$e->getMessage());
+        $formError=$e instanceof DomainException ? $e->getMessage() : 'Gagal menyimpan data pelanggan.';
+        http_response_code($e instanceof DomainException ? 422 : 500);
     }
 }
 
@@ -234,11 +110,12 @@ try {
             'total_servis'    => $totalServis,
             'servis_terakhir' => formatTanggalPelanggan($row['servis_terakhir'] ?? null),
             'daftar_nota'     => $row['daftar_nota'] ?? '-',
+            'boleh_hapus' => $totalServis === 0,
             'kategori'        => $totalServis > 0 ? 'pernah_servis' : 'baru'
         ];
     }
 } catch (PDOException $e) {
-    echo "<script>alert('Gagal mengambil data pelanggan: " . addslashes($e->getMessage()) . "');</script>";
+    error_log('pelanggan.php (list): '.$e->getMessage()); echo '<script>alert("Gagal mengambil data pelanggan.");</script>';
 }
 
 $total_pelanggan = count($daftar_pelanggan);
@@ -317,10 +194,10 @@ $total_pelanggan = count($daftar_pelanggan);
 
                   <!-- Total Servis -->
                   <td class="py-4 px-5 text-center">
-                    <?php if ($item['total_servis'] > 0): ?>
+                    <?php if ($item['kategori'] === 'pernah_servis'): ?>
                       <span style="display: inline-block; min-width: 6.5rem; padding: 0.45rem 1rem;"
                             class="rounded-full text-xs font-semibold bg-success-light text-success-dark">
-                        <?= $item['total_servis'] ?> Servis
+                        <?= $item['total_servis'] > 0 ? (int)$item['total_servis'].' Servis' : 'Pernah Servis' ?>
                       </span>
                     <?php else: ?>
                       <span style="display: inline-block; min-width: 6.5rem; padding: 0.45rem 1rem;"
@@ -348,11 +225,13 @@ $total_pelanggan = count($daftar_pelanggan);
                               class="px-3.5 py-2 rounded-full bg-tosca-dark hover:bg-tosca-dark-hover text-white-light text-xs font-semibold transition cursor-pointer">
                         Detail
                       </button>
+                      <?php if ($item['boleh_hapus']): ?>
                       <button type="button"
                               onclick="bukaModalHapusPelanggan(<?= (int)$item['id'] ?>, <?= htmlspecialchars(json_encode($item['nama']), ENT_QUOTES) ?>)"
                               class="px-3.5 py-2 rounded-full border border-danger text-danger hover:bg-danger hover:text-white-light text-xs font-semibold transition cursor-pointer">
                         Hapus
                       </button>
+                      <?php endif; ?>
                     </div>
                   </td>
                 </tr>
@@ -386,6 +265,7 @@ $total_pelanggan = count($daftar_pelanggan);
           </div>
 
           <form action="pelanggan.php" method="POST" class="space-y-4">
+            <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
             <input type="hidden" name="aksi" value="tambah" />
 
             <div>
@@ -431,6 +311,7 @@ $total_pelanggan = count($daftar_pelanggan);
           </div>
 
           <form action="pelanggan.php" method="POST" class="space-y-4">
+            <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
             <input type="hidden" name="aksi" value="edit" />
             <input type="hidden" name="id_pelanggan" id="editIdPelanggan" value="" />
 
@@ -525,6 +406,7 @@ $total_pelanggan = count($daftar_pelanggan);
           </p>
 
           <form action="pelanggan.php" method="POST" class="flex items-center justify-center gap-3">
+            <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
             <input type="hidden" name="aksi" value="hapus" />
             <input type="hidden" name="id_pelanggan" id="hapusIdPelanggan" value="" />
             <button type="button" onclick="tutupModalHapusPelanggan()"
@@ -679,6 +561,25 @@ $total_pelanggan = count($daftar_pelanggan);
           });
 
           renderTable();
+          document.querySelectorAll('form[action="pelanggan.php"] input[name="no_hp"]').forEach(input => {
+            input.addEventListener('input', () => input.setCustomValidity(''));
+            input.form.addEventListener('submit', event => {
+              const hp = input.value.replace(/[\s\-()+]/g, '');
+              if (!/^(08|62)[0-9]{8,13}$/.test(hp)) {
+                event.preventDefault(); input.setCustomValidity('Nomor WhatsApp tidak valid. Gunakan awalan 08 atau 62 (10–15 digit angka).'); input.reportValidity(); input.focus();
+              }
+            });
+          });
+          const old = <?= masterJson($oldPelanggan) ?>;
+          const error = <?= masterJson($formError) ?>;
+          if (error && ['tambah','edit'].includes(old.aksi)) {
+            const modal = document.getElementById(old.aksi==='tambah'?'modalTambahPelanggan':'modalEditPelanggan');
+            const form = modal.querySelector('form');
+            ['nama_pelanggan','no_hp','alamat','id_pelanggan'].forEach(key => { const el=form.elements.namedItem(key); if(el) el.value=old[key]??''; });
+            const msg=document.createElement('p'); msg.className='mb-3 text-sm font-medium text-danger-dark'; msg.setAttribute('role','alert'); msg.textContent=error; form.prepend(msg);
+            modal.style.display='flex';
+            if (error.includes('WhatsApp')) form.elements.namedItem('no_hp').focus();
+          } else if (error) alert(error);
         });
 
         function bukaModalTambahPelanggan() {

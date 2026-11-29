@@ -5,79 +5,57 @@ require_once __DIR__ . '/../includes/koneksi.php';
 $page_title = 'Edit Karyawan';
 $active_menu = 'karyawan';
 
-$id_karyawan = $_GET['id'] ?? $_POST['id'] ?? 0;
-
-if (!$id_karyawan) {
-    echo "<script>alert('ID Karyawan tidak ditemukan!'); window.location.href='karyawan.php';</script>";
-    exit;
-}
-
-// PROSES UPDATE
+require_once __DIR__ . '/../includes/master_rules.php';
+masterAdmin();
+$formError=''; $oldInput=[];
+try { $id_karyawan=masterId($_GET['id'] ?? $_POST['id'] ?? null); }
+catch (DomainException $e) { masterRedirect($e->getMessage(),'karyawan.php'); }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $nama     = trim($_POST['nama'] ?? '');
-    $username = trim($_POST['username'] ?? '');
-    $email    = trim($_POST['email'] ?? '');
-    $status   = trim($_POST['status_karyawan'] ?? 'Aktif');
-
-    if (empty($nama) || empty($username) || empty($email)) {
-        echo "<script>alert('Nama, Username, dan Email wajib diisi!'); window.history.back();</script>";
-        exit;
-    }
-
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        echo "<script>alert('Format email tidak valid!'); window.history.back();</script>";
-        exit;
-    }
-
+    masterVerify();
     try {
-        $checkStmt = $pdo->prepare("SELECT id_karyawan FROM karyawan WHERE (username = :username OR email = :email) AND id_karyawan != :id LIMIT 1");
-        $checkStmt->execute(['username' => $username, 'email' => $email, 'id' => $id_karyawan]);
-
-        if ($checkStmt->fetch()) {
-            echo "<script>alert('Username atau Email sudah digunakan oleh karyawan lain!'); window.history.back();</script>";
-            exit;
-        }
-
-        $updateStmt = $pdo->prepare("UPDATE karyawan SET nama_karyawan = :nama, username = :username, email = :email, status = :status WHERE id_karyawan = :id");
-        $updateStmt->execute([
-            'nama'     => $nama,
-            'username' => $username,
-            'email'    => $email,
-            'status'   => $status,
-            'id'       => $id_karyawan
-        ]);
-
-        echo "<script>alert('Data karyawan berhasil diperbarui!'); window.location.href='karyawan.php';</script>";
-        exit;
-
-    } catch (PDOException $e) {
-        echo "<script>alert('Gagal memperbarui data: " . addslashes($e->getMessage()) . "'); window.history.back();</script>";
-        exit;
+        foreach (['nama','username','email','status_karyawan'] as $key) $oldInput[$key]=masterPost($key);
+        $nama=$oldInput['nama']; $username=$oldInput['username']; $email=$oldInput['email'];
+        $pdo->beginTransaction(); sipLock($pdo);
+        $stmt=$pdo->prepare('SELECT * FROM karyawan WHERE id_karyawan=:id FOR UPDATE');
+        $stmt->execute(['id'=>$id_karyawan]); $current=$stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$current) throw new DomainException('Karyawan tidak ditemukan.');
+        $status=masterPost('status_karyawan',(string)($current['status'] ?? 'Aktif'));
+        if (!in_array($status,['Aktif','Nonaktif'],true)) throw new DomainException('Status tidak valid.');
+        if ($status==='Nonaktif' && strtolower($current['peran'])==='admin') throw new DomainException('Akun Admin tidak dapat dinonaktifkan.');
+        if ($status==='Nonaktif' && masterUnitAktif($pdo,$id_karyawan)>0) throw new DomainException('Teknisi masih memiliki unit aktif. Selesaikan atau pindahkan antrean terlebih dahulu.');
+        if ($nama==='' || $username==='' || !filter_var($email,FILTER_VALIDATE_EMAIL)) throw new DomainException('Nama, username dan email valid wajib diisi.');
+        $stmt=$pdo->prepare('SELECT 1 FROM karyawan WHERE (username=:username OR email=:email) AND id_karyawan<>:id LIMIT 1');
+        $stmt->execute(['username'=>$username,'email'=>$email,'id'=>$id_karyawan]);
+        if ($stmt->fetchColumn()) throw new DomainException('Username atau email sudah digunakan.');
+        $stmt=$pdo->prepare('UPDATE karyawan SET nama_karyawan=:nama,username=:username,email=:email,status=:status WHERE id_karyawan=:id');
+        $stmt->execute(['nama'=>$nama,'username'=>$username,'email'=>$email,'status'=>$status,'id'=>$id_karyawan]);
+        $pdo->commit(); masterRedirect('Data karyawan berhasil diperbarui.','karyawan.php');
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        error_log('edit_karyawan.php: '.$e->getMessage());
+        $formError=$e instanceof DomainException ? $e->getMessage() : 'Gagal memperbarui data.';
+        http_response_code($e instanceof DomainException ? 422 : 500);
     }
 }
-
-// AMBIL DATA TERBARU
 try {
-    $stmt = $pdo->prepare("SELECT * FROM karyawan WHERE id_karyawan = :id");
-    $stmt->execute(['id' => $id_karyawan]);
-    $karyawan = $stmt->fetch(PDO::FETCH_ASSOC);
-
-    if (!$karyawan) {
-        echo "<script>alert('Data karyawan tidak ditemukan!'); window.location.href='karyawan.php';</script>";
-        exit;
-    }
-} catch (PDOException $e) {
-        echo "<script>alert('Terjadi kesalahan database!'); window.location.href='karyawan.php';</script>";
-        exit;
+    $stmt=$pdo->prepare('SELECT * FROM karyawan WHERE id_karyawan=:id');
+    $stmt->execute(['id'=>$id_karyawan]); $karyawan=$stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$karyawan) throw new DomainException('Karyawan tidak ditemukan.');
+    $unitAktif=masterUnitAktif($pdo,$id_karyawan);
+    $kunciNonaktif=strtolower($karyawan['peran'])==='admin' || $unitAktif>0;
+} catch (Throwable $e) {
+    error_log('edit_karyawan.php (load): '.$e->getMessage()); masterRedirect('Gagal memuat karyawan.','karyawan.php');
 }
-
-$status_saat_ini = $karyawan['status'] ?? 'Aktif';
+$status_saat_ini = $kunciNonaktif ? 'Aktif' : ($karyawan['status'] ?? 'Aktif');
+if (!$kunciNonaktif && in_array($oldInput['status_karyawan'] ?? '', ['Aktif','Nonaktif'],true)) $status_saat_ini=$oldInput['status_karyawan'];
 
 require_once __DIR__ . '/../includes/header.php';
 require_once __DIR__ . '/../includes/helpers.php';
 ?>
 
+      <?php if ($formError !== ''): ?><div role="alert" class="mb-5 rounded-2xl border border-gray-200 bg-white-light px-5 py-4 text-sm font-medium text-danger-dark"><?= masterHtml($formError) ?></div><?php endif; ?>
       <form action="edit_karyawan.php?id=<?= $id_karyawan ?>" method="POST" class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+        <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
         <input type="hidden" name="id" value="<?= $id_karyawan ?>">
 
         <div class="lg:col-span-2 bg-white-light rounded-3xl p-7 lg:p-8 border border-gray-200 flex flex-col justify-between">
@@ -87,13 +65,13 @@ require_once __DIR__ . '/../includes/helpers.php';
             <div class="grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
               <div>
                 <label class="block text-sm font-bold text-blue-darker mb-2">Nama</label>
-                <input type="text" name="nama" required value="<?= htmlspecialchars($karyawan['nama_karyawan']) ?>"
+                <input type="text" name="nama" required value="<?= masterHtml((string)($oldInput['nama'] ?? $karyawan['nama_karyawan'])) ?>"
                        class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition">
               </div>
 
               <div>
                 <label class="block text-sm font-bold text-blue-darker mb-2">Username</label>
-                <input type="text" name="username" required value="<?= htmlspecialchars($karyawan['username']) ?>"
+                <input type="text" name="username" required value="<?= masterHtml((string)($oldInput['username'] ?? $karyawan['username'])) ?>"
                        class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition">
               </div>
 
@@ -108,18 +86,19 @@ require_once __DIR__ . '/../includes/helpers.php';
                 <div class="relative">
                   <select name="status_karyawan" class="w-full pl-4 pr-10 py-3.5 rounded-2xl border border-success-light-active/60 bg-success-light text-sm font-semibold text-success-dark appearance-none focus:outline-none transition cursor-pointer">
                     <option value="Aktif" <?= (strtolower($status_saat_ini) === 'aktif') ? 'selected' : '' ?>>Aktif</option>
-                    <option value="Nonaktif" <?= (strtolower($status_saat_ini) === 'nonaktif') ? 'selected' : '' ?>>Nonaktif</option>
+                    <option value="Nonaktif" <?= $kunciNonaktif ? 'disabled' : '' ?> <?= (strtolower($status_saat_ini) === 'nonaktif') ? 'selected' : '' ?>>Nonaktif</option>
                   </select>
                   <div id="statusArrowIcon" class="absolute inset-y-0 right-0 pr-4 flex items-center pointer-events-none text-success-dark">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7" /></svg>
                   </div>
                 </div>
+                <?php if ($kunciNonaktif): ?><p class="mt-1.5 text-xs text-gray-500"><?= strtolower($karyawan['peran'])==='admin' ? 'Akun Admin harus tetap aktif.' : 'Masih ada '.$unitAktif.' unit aktif. Nonaktifkan setelah antrean selesai.' ?></p><?php endif; ?>
               </div>
 
               <!-- Validasi Email -->
               <div>
                 <label class="block text-sm font-bold text-blue-darker mb-2">Email</label>
-                <input type="email" id="emailInput" name="email" required value="<?= htmlspecialchars($karyawan['email']) ?>"
+                <input type="email" id="emailInput" name="email" required value="<?= masterHtml((string)($oldInput['email'] ?? $karyawan['email'])) ?>"
                        class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition">
                 <p id="emailError" class="hidden mt-1.5 text-xs font-semibold text-danger">Format email tidak valid (harus mengandung '@' dan domain).</p>
               </div>
@@ -139,7 +118,7 @@ require_once __DIR__ . '/../includes/helpers.php';
                 <p class="text-sm font-bold text-blue-darker">Kirim Tautan Reset Password</p>
                 <p class="text-xs text-blue-darker/70 mt-0.5">Kirimkan link ke <span class="font-bold"><?= htmlspecialchars($karyawan['email']) ?></span> untuk perbarui sandi.</p>
               </div>
-              <a href="../auth/proses_email.php?email=<?= urlencode($karyawan['email']) ?>&id=<?= $id_karyawan ?>" onclick="return confirm('Yakin ingin mengirim link ke <?= htmlspecialchars($karyawan['email']) ?>?')" class="px-5 py-2.5 rounded-full bg-orange hover:bg-orange-hover text-white-light text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0">Kirim Link Reset</a>
+              <a href="../auth/proses_email.php?email=<?= urlencode($karyawan['email']) ?>&id=<?= $id_karyawan ?>" onclick="return confirm('Yakin ingin mengirim link reset password?')" class="px-5 py-2.5 rounded-full bg-orange hover:bg-orange-hover text-white-light text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0">Kirim Link Reset</a>
             </div>
           </div>
 

@@ -13,6 +13,7 @@ if (!defined('SIPASTI_ADMIN_DASHBOARD')) {
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/koneksi.php';
+require_once __DIR__ . '/../includes/antrean_rules.php';
 
 if (strtolower((string) ($_SESSION['role'] ?? '')) !== 'admin') {
     http_response_code(403);
@@ -132,17 +133,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $ubah->execute(['keputusan' => $keputusan, 'nota' => $formNota]);
         $pdo->commit();
         $kembali('success', "Persetujuan pelanggan untuk nota {$formNota} berhasil dicatat: {$keputusan}.");
-    } catch (RuntimeException $e) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        $kembali('error', $e->getMessage());
     } catch (PDOException $e) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
+        if ($pdo->inTransaction()) $pdo->rollBack();
         error_log('admin/dashboard_data.php: ' . $e->getMessage());
         $kembali('error', 'Keputusan gagal disimpan. Periksa koneksi dan coba lagi.');
+    } catch (RuntimeException $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        $kembali('error', $e->getMessage());
     }
 }
 
@@ -443,18 +440,17 @@ try {
 
     // Jumlah record dihitung untuk seluruh servis selesai, bukan hanya satu halaman.
     // Query pencarian menggunakan parameter terikat untuk mencegah SQL injection.
-    $kondisiSelesai = " WHERE s.status_pengerjaan = 'Selesai'
-        AND NOT (
-            COALESCE(v.status_pembayaran, '') = 'Lunas'
-            AND COALESCE(v.status_pengambilan, '') = 'Sudah Diambil'
-        )";
+    $kondisiSelesai = " WHERE " . sipSqlTerminal() . " AND NOT " . sipSqlTutup();
     $parameterCari = [];
 
     if ($selesai_cari !== '') {
-        $kondisiSelesai .= " AND (p.nama_pelanggan ILIKE :nama_cari OR s.no_nota ILIKE :nota_cari)";
+        $kondisiSelesai .= " AND (p.nama_pelanggan ILIKE :nama_cari OR s.no_nota ILIKE :nota_cari OR s.status_pengerjaan ILIKE :status_cari OR COALESCE(v.status_pengambilan, 'Belum Diambil') ILIKE :ambil_cari OR (CASE WHEN COALESCE(v.status_pembayaran, '') = 'Lunas' THEN 'Lunas' WHEN " . sipSqlBebasTagihan() . " THEN 'Tanpa Tagihan' ELSE 'Belum Lunas' END) ILIKE :bayar_cari)";
         $parameterCari = [
             'nama_cari' => '%' . $selesai_cari . '%',
             'nota_cari' => '%' . $selesai_cari . '%',
+            'status_cari' => '%' . $selesai_cari . '%',
+            'ambil_cari' => '%' . $selesai_cari . '%',
+            'bayar_cari' => '%' . $selesai_cari . '%',
         ];
     }
 
@@ -480,7 +476,7 @@ try {
                COALESCE(k.nama_karyawan, 'Belum ditugaskan') AS teknisi,
                s.status_pengerjaan AS status,
                s.jenis_layanan AS layanan,
-               COALESCE(v.status_pembayaran, 'Belum Lunas') AS status_pembayaran,
+               CASE WHEN COALESCE(v.status_pembayaran, '') = 'Lunas' THEN 'Lunas' WHEN (s.status_pengerjaan = 'Dibatalkan' AND COALESCE(s.biaya_jasa,0)+COALESCE(s.biaya_urgent,0)+COALESCE((SELECT SUM(ds.subtotal_harga) FROM detail_servis ds WHERE ds.no_nota=s.no_nota),0)=0) THEN 'Tanpa Tagihan' ELSE 'Belum Lunas' END AS status_pembayaran,
                COALESCE(v.status_pengambilan, 'Belum Diambil') AS status_pengambilan
         FROM public.servis AS s
         JOIN public.pelanggan AS p ON p.id_pelanggan = s.id_pelanggan
