@@ -207,7 +207,7 @@ try {
   </div>
 
   <!-- Tombol + Antrean Baru (Orange) -->
-  <a href="tambah_antrean.php" class="inline-flex items-center justify-center gap-1.5 w-full sm:w-auto sm:px-12 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-xs font-semibold transition-all whitespace-nowrap cursor-pointer">
+  <a href="/admin/tambah-antrean" class="inline-flex items-center justify-center gap-1.5 w-full sm:w-auto sm:px-12 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-xs font-semibold transition-all whitespace-nowrap cursor-pointer">
     <span class="text-sm font-bold">+</span>
     <span>Antrean Baru</span>
   </a>
@@ -289,10 +289,10 @@ try {
             <!-- Aksi -->
             <td class="py-4 px-5 text-center">
               <div class="inline-flex items-center gap-2">
-                <a href="edit_antrean.php?nota=<?= urlencode($item['nota']) ?>" class="px-3.5 py-2 rounded-full border border-tosca-darker text-tosca-darker hover:bg-tosca-darker hover:text-white-light text-xs font-semibold transition">
+                <a href="/admin/edit-antrean?nota=<?= urlencode($item['nota']) ?>" class="px-3.5 py-2 rounded-full border border-tosca-darker text-tosca-darker hover:bg-tosca-darker hover:text-white-light text-xs font-semibold transition">
                   Edit
                 </a>
-                <a href="detail_antrean.php?nota=<?= urlencode($item['nota']) ?>" class="px-3.5 py-2 rounded-full bg-tosca-dark hover:bg-tosca-dark-hover text-white-light text-xs font-semibold transition">
+                <a href="/admin/detail-antrean?nota=<?= urlencode($item['nota']) ?>" class="px-3.5 py-2 rounded-full bg-tosca-dark hover:bg-tosca-dark-hover text-white-light text-xs font-semibold transition">
                   Detail
                 </a>
                 <?php if ($item['boleh_hapus']): ?>
@@ -340,7 +340,7 @@ try {
       Data nota <span id="textNotaHapusAntrean" class="font-bold text-blue-darker"></span> akan dihapus permanen. Tindakan ini tidak bisa dibatalkan.
     </p>
 
-    <form method="POST" action="hapus_antrean.php" class="flex items-center justify-center gap-3">
+    <form method="POST" action="/admin/hapus-antrean" class="flex items-center justify-center gap-3">
       <input type="hidden" name="nota" id="inputNotaHapusAntrean">
       <input type="hidden" name="csrf_hapus_antrean" value="<?= e($_SESSION['csrf_hapus_antrean']) ?>">
       <button type="button" onclick="tutupModalHapusAntrean()" class="w-full rounded-full border border-gray-300 py-3 text-sm font-semibold text-blue-darker hover:bg-gray-50 transition cursor-pointer">

@@ -20,7 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($stmt->fetchColumn()) throw new DomainException('Username atau email sudah terdaftar.');
         $stmt=$pdo->prepare("INSERT INTO karyawan (nama_karyawan,username,password,peran,email,status) VALUES (:nama,:username,:password,'Teknisi',:email,'Aktif')");
         $stmt->execute(['nama'=>$nama,'username'=>$username,'password'=>password_hash($password,PASSWORD_DEFAULT),'email'=>$email]);
-        masterRedirect('Karyawan berhasil ditambahkan.','karyawan.php');
+        masterRedirect('Karyawan berhasil ditambahkan.','/admin/karyawan');
     } catch (Throwable $e) {
         error_log('tambah_karyawan.php: '.$e->getMessage());
         $formError=$e instanceof DomainException ? $e->getMessage() : 'Gagal menyimpan data.';
@@ -34,7 +34,7 @@ require_once __DIR__ . '/../includes/helpers.php';
 
       <?php if ($formError !== ''): ?><div role="alert" class="mb-5 rounded-2xl border border-gray-200 bg-white-light px-5 py-4 text-sm font-medium text-danger-dark"><?= masterHtml($formError) ?></div><?php endif; ?>
       <!-- FORM 2 KOLOM -->
-      <form action="tambah_karyawan.php" method="POST" class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+      <form action="/admin/tambah-karyawan" method="POST" class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
         <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
         
         <!-- KARTU KIRI: DATA TEKNISI -->
@@ -97,7 +97,7 @@ require_once __DIR__ . '/../includes/helpers.php';
           </div>
 
           <div class="mt-12 pt-6 flex items-center justify-end gap-3.5">
-            <a href="karyawan.php" class="px-8 py-3 rounded-full border border-tosca-dark hover:bg-tosca-dark-hover text-tosca-dark hover:text-white-light text-sm font-semibold transition text-center cursor-pointer">Batal</a>
+            <a href="/admin/karyawan" class="px-8 py-3 rounded-full border border-tosca-dark hover:bg-tosca-dark-hover text-tosca-dark hover:text-white-light text-sm font-semibold transition text-center cursor-pointer">Batal</a>
             <button type="submit" class="px-8 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-sm font-semibold transition cursor-pointer">Tambah Karyawan</button>
           </div>
         </div>

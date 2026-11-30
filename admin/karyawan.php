@@ -69,7 +69,7 @@ $total_karyawan = count($karyawan_list);
       </div>
 
       <!-- Tombol + Tambah Karyawan (Orange) -->
-      <a href="tambah_karyawan.php"
+      <a href="/admin/tambah-karyawan"
          class="inline-flex items-center justify-center gap-1.5 px-12 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-xs font-semibold transition-all whitespace-nowrap self-start sm:self-auto cursor-pointer">
         <span class="text-sm font-semibold">+</span>
         <span>Tambah Karyawan</span>
@@ -157,10 +157,10 @@ $total_karyawan = count($karyawan_list);
                 <!-- Aksi (Tombol Hapus Memanggil Modal) -->
                 <td class="py-4 px-5 text-center">
                   <div class="inline-flex items-center gap-2">
-                    <a href="edit_karyawan.php?id=<?= $row['id'] ?>" class="px-3.5 py-2 rounded-full border border-tosca-darker text-tosca-darker hover:bg-tosca-darker hover:text-white-light text-xs font-semibold transition cursor-pointer">
+                    <a href="/admin/edit-karyawan?id=<?= $row['id'] ?>" class="px-3.5 py-2 rounded-full border border-tosca-darker text-tosca-darker hover:bg-tosca-darker hover:text-white-light text-xs font-semibold transition cursor-pointer">
                       Edit
                     </a>
-                    <a href="detail_karyawan.php?id=<?= $row['id'] ?>" class="px-3.5 py-2 rounded-full bg-tosca-dark hover:bg-tosca-dark-hover text-white-light text-xs font-semibold transition cursor-pointer">
+                    <a href="/admin/detail-karyawan?id=<?= $row['id'] ?>" class="px-3.5 py-2 rounded-full bg-tosca-dark hover:bg-tosca-dark-hover text-white-light text-xs font-semibold transition cursor-pointer">
                       Detail
                     </a>
                     <?php if ($row['boleh_hapus']): ?>
@@ -218,7 +218,7 @@ $total_karyawan = count($karyawan_list);
         </p>
         
         <!-- Tombol Batal & Ya, Hapus -->
-        <form method="POST" action="hapus_karyawan.php" class="flex items-center justify-center gap-3">
+        <form method="POST" action="/admin/hapus-karyawan" class="flex items-center justify-center gap-3">
           <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
           <input type="hidden" name="id" id="idHapusKaryawan">
           <button type="button" onclick="tutupModalHapusKaryawan()" class="w-full rounded-full border border-gray-300 py-3 text-sm font-semibold text-blue-darker hover:bg-gray-50 transition cursor-pointer">

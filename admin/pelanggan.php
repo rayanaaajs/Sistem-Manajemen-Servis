@@ -6,7 +6,7 @@ require_once __DIR__ . '/../includes/master_rules.php';
 masterAdmin();
 $formError=''; $oldPelanggan=[];
 
-function jsAlertRedirectPelanggan($pesan, $url = 'pelanggan.php') {
+function jsAlertRedirectPelanggan($pesan, $url = '/admin/pelanggan') {
     $jsonPesan = json_encode((string)$pesan, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE);
     $jsonUrl   = json_encode((string)$url, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP);
     echo "<script>alert($jsonPesan); window.location.href = $jsonUrl;</script>";
@@ -264,7 +264,7 @@ $total_pelanggan = count($daftar_pelanggan);
             <button type="button" onclick="tutupModalTambahPelanggan()" class="text-white-dark-hover hover:text-blue-darker text-xl font-bold cursor-pointer">×</button>
           </div>
 
-          <form action="pelanggan.php" method="POST" class="space-y-4">
+          <form action="/admin/pelanggan" method="POST" class="space-y-4">
             <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
             <input type="hidden" name="aksi" value="tambah" />
 
@@ -310,7 +310,7 @@ $total_pelanggan = count($daftar_pelanggan);
             <button type="button" onclick="tutupModalEditPelanggan()" class="text-white-dark-hover hover:text-blue-darker text-xl font-bold cursor-pointer">×</button>
           </div>
 
-          <form action="pelanggan.php" method="POST" class="space-y-4">
+          <form action="/admin/pelanggan" method="POST" class="space-y-4">
             <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
             <input type="hidden" name="aksi" value="edit" />
             <input type="hidden" name="id_pelanggan" id="editIdPelanggan" value="" />
@@ -405,7 +405,7 @@ $total_pelanggan = count($daftar_pelanggan);
             Data pelanggan <span id="textNamaHapusPelanggan" class="font-bold text-blue-darker"></span> akan dihapus permanen. Tindakan ini tidak bisa dibatalkan.
           </p>
 
-          <form action="pelanggan.php" method="POST" class="flex items-center justify-center gap-3">
+          <form action="/admin/pelanggan" method="POST" class="flex items-center justify-center gap-3">
             <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
             <input type="hidden" name="aksi" value="hapus" />
             <input type="hidden" name="id_pelanggan" id="hapusIdPelanggan" value="" />
@@ -561,7 +561,7 @@ $total_pelanggan = count($daftar_pelanggan);
           });
 
           renderTable();
-          document.querySelectorAll('form[action="pelanggan.php"] input[name="no_hp"]').forEach(input => {
+          document.querySelectorAll('form[action="/admin/pelanggan"] input[name="no_hp"]').forEach(input => {
             input.addEventListener('input', () => input.setCustomValidity(''));
             input.form.addEventListener('submit', event => {
               const hp = input.value.replace(/[\s\-()+]/g, '');

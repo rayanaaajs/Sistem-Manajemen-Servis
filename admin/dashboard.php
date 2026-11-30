@@ -105,7 +105,7 @@ require_once __DIR__ . '/../includes/header.php';
         </svg>
       </span>
     </button>
-    <form method="GET" action="dashboard.php" id="formRentangCustom" hidden class="rounded-2xl border border-gray-200 bg-white-light p-4 shadow-lg space-y-3">
+    <form method="GET" action="/admin/dashboard" id="formRentangCustom" hidden class="rounded-2xl border border-gray-200 bg-white-light p-4 shadow-lg space-y-3">
       <input type="hidden" name="range" value="custom">
       <?php if ($selesai_cari !== ''): ?><input type="hidden" name="selesai_q" value="<?= e($selesai_cari) ?>"><?php endif; ?>
       <label class="block text-xs font-medium text-blue-darker">Dari tanggal
@@ -445,7 +445,7 @@ require_once __DIR__ . '/../includes/header.php';
 <div class="bg-white-light rounded-3xl p-6 border border-gray-200 mt-6 min-w-0" id="servis-selesai">
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
     <h2 class="text-md font-semibold text-blue-darker tracking-tight">Finalisasi Servis</h2>
-    <form method="GET" action="dashboard.php#servis-selesai" class="relative w-full sm:w-60">
+    <form method="GET" action="/admin/dashboard#servis-selesai" class="relative w-full sm:w-60">
       <?php foreach ($parameterRentang as $key => $value): ?>
         <input type="hidden" name="<?= e($key) ?>" value="<?= e($value) ?>">
       <?php endforeach; ?>
@@ -648,7 +648,6 @@ require_once __DIR__ . '/../includes/header.php';
 <script>
   window.grafikServisData = <?= json_encode($data_grafik_servis, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 </script>
-<script src="../assets/js/dashboard_admin.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script>
   // Hanya mengubah label sumbu X grafik servis. Tooltip tetap memakai tanggal lengkap.

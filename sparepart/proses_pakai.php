@@ -8,7 +8,7 @@ if (strtolower((string)($_SESSION['role'] ?? '')) !== 'teknisi') {
 require_once __DIR__ . '/../includes/koneksi.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: /teknisi/dashboard.php');
+    header('Location: /teknisi/dashboard');
     exit;
 }
 
@@ -22,7 +22,7 @@ $tokenSesi = (string) ($_SESSION['csrf_pakai_sparepart'] ?? '');
 function redirectPakai(string $nota, string $pesan): never
 {
     $_SESSION['flash_pakai'] = ['tipe' => 'error', 'pesan' => $pesan];
-    header('Location: /sparepart/pakai.php?nota=' . urlencode($nota));
+    header('Location: /sparepart/pakai?nota=' . urlencode($nota));
     exit;
 }
 
@@ -46,7 +46,7 @@ try {
 
     $pdo->commit();
     $_SESSION['flash_servis'] = ['tipe' => 'success', 'pesan' => 'Sparepart berhasil ditambahkan. Stok otomatis berkurang.'];
-    header('Location: /teknisi/edit_servis.php?nota=' . urlencode($nota));
+    header('Location: /teknisi/edit-servis?nota=' . urlencode($nota));
     exit;
 } catch (PDOException $e) {
     if ($pdo->inTransaction()) $pdo->rollBack();

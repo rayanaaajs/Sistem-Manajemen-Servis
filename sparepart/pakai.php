@@ -65,7 +65,7 @@ require_once __DIR__ . '/../includes/header.php';
 <?php if ($error_page !== ''): ?>
   <div class="bg-white-light rounded-2xl p-8 border border-gray-200 text-center max-w-xl mx-auto mt-8">
     <p class="text-sm text-blue-darker mb-5"><?= e($error_page) ?></p>
-    <a href="/teknisi/dashboard.php" class="inline-block px-8 py-2.5 rounded-full border border-tosca-dark text-tosca-dark hover:bg-tosca-dark-hover hover:text-white-light text-sm font-semibold transition">Kembali ke Dashboard</a>
+    <a href="/teknisi/dashboard" class="inline-block px-8 py-2.5 rounded-full border border-tosca-dark text-tosca-dark hover:bg-tosca-dark-hover hover:text-white-light text-sm font-semibold transition">Kembali ke Dashboard</a>
   </div>
 <?php else: ?>
   <div class="bg-white-light rounded-2xl p-4 sm:p-6 lg:p-8 border border-gray-200">
@@ -75,7 +75,7 @@ require_once __DIR__ . '/../includes/header.php';
     </div>
     <div class="mb-4 flex items-center gap-3 flex-wrap">
       <?= badgeStatus($servis['status']) ?>
-      <a href="/teknisi/edit_servis.php?nota=<?= urlencode($nota) ?>" class="text-xs font-semibold text-tosca-darker hover:underline">Kembali ke Edit Servis</a>
+      <a href="/teknisi/edit-servis?nota=<?= urlencode($nota) ?>" class="text-xs font-semibold text-tosca-darker hover:underline">Kembali ke Edit Servis</a>
     </div>
 
     <?php if (!$bisa_pakai): ?>
@@ -132,7 +132,7 @@ require_once __DIR__ . '/../includes/header.php';
 
   <div id="modalPakai" class="fixed inset-0 z-99 hidden items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="judulModal">
     <div id="modalPakaiBackdrop" class="absolute inset-0 bg-black/40 backdrop-blur-sm opacity-0 transition-opacity duration-300"></div>
-    <form id="formPakai" action="proses_pakai.php" method="POST" class="modal-box relative bg-white-light rounded-3xl p-6 md:p-8 max-w-md w-full mx-4 shadow-xl transform scale-95 opacity-0 transition-all duration-300">
+    <form id="formPakai" action="/sparepart/proses-pakai" method="POST" class="modal-box relative bg-white-light rounded-3xl p-6 md:p-8 max-w-md w-full mx-4 shadow-xl transform scale-95 opacity-0 transition-all duration-300">
       <input type="hidden" name="csrf_pakai_sparepart" value="<?= e($_SESSION['csrf_pakai_sparepart']) ?>">
       <input type="hidden" name="nota" value="<?= e($nota) ?>">
       <input type="hidden" name="id_sparepart" id="inputIdSparepart">

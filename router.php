@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 // SIPASTI: front controller untuk PHP built-in server (termasuk Wasmer).
+// Fallback index pada tiap folder juga memakai file ini.
 // URL publik tidak pernah digunakan sebagai nama file untuk require.
 $routes = [
     '/login'                    => 'auth/login.php',
@@ -91,6 +92,11 @@ if (str_starts_with($path, '/assets/')) {
 $aliases = [
     '/' => '/lacak',
     '/index.php' => '/lacak',
+    '/admin/index.php' => '/admin/dashboard',
+    '/teknisi/index.php' => '/teknisi/dashboard',
+    '/auth/index.php' => '/login',
+    '/auth' => '/login',
+    '/pelanggan/index.php' => '/lacak',
     '/admin' => '/admin/dashboard',
     '/teknisi' => '/teknisi/dashboard',
     '/sparepart' => '/sparepart/daftar',
@@ -122,11 +128,11 @@ if (!in_array($method, ['GET', 'HEAD', 'POST'], true)) {
     return;
 }
 
-if ($rawPath !== $destination) {
-    // 307 mempertahankan metode dan body POST. Handler lama belum dieksekusi,
-    // sehingga aksi tidak dijalankan dua kali. Query string tetap utuh.
+if ($rawPath !== $destination && $method !== 'POST') {
+    // GET/HEAD lama menuju URL kanonik. POST lama langsung didispatch
+    // tanpa redirect tambahan, agar body dan token CSRF tetap utuh.
     header('Cache-Control: no-store');
-    header('Location: ' . $destination . ($query !== '' ? '?' . $query : ''), true, 307);
+    header('Location: ' . $destination . ($query !== '' ? '?' . $query : ''), true, 302);
     return;
 }
 
@@ -142,4 +148,6 @@ $_SERVER['SCRIPT_FILENAME'] = $file;
 $_SERVER['SCRIPT_NAME'] = '/' . $routes[$destination];
 $_SERVER['PHP_SELF'] = $_SERVER['SCRIPT_NAME'];
 unset($_SERVER['PATH_INFO'], $_SERVER['PATH_TRANSLATED']);
+// Penanda hanya berlaku untuk request PHP ini, bukan input dari browser.
+define('SIPASTI_ROUTE_DISPATCHED', true);
 require $file;

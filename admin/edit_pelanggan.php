@@ -12,13 +12,13 @@ try {
     $stmt->execute(['id'=>$id]); $row=$stmt->fetch(PDO::FETCH_ASSOC);
     if (!$row) throw new DomainException('Pelanggan tidak ditemukan.');
     $pelanggan=['nama'=>(string)$row['nama_pelanggan'],'alamat'=>(string)$row['alamat'],'nomor'=>(string)$row['no_hp']];
-} catch (Throwable $e) { error_log('edit_pelanggan.php: '.$e->getMessage()); masterRedirect('Gagal memuat pelanggan.','pelanggan.php'); }
+} catch (Throwable $e) { error_log('edit_pelanggan.php: '.$e->getMessage()); masterRedirect('Gagal memuat pelanggan.','/admin/pelanggan'); }
 if ($_SERVER['REQUEST_METHOD']==='POST') {
     masterVerify();
     try {
         foreach (['nama','alamat','nomor'] as $key) $pelanggan[$key]=masterPost($key);
         masterSavePelanggan($pdo,$id,$pelanggan['nama'],$pelanggan['nomor'],$pelanggan['alamat']);
-        masterRedirect('Data pelanggan berhasil disimpan.','pelanggan.php');
+        masterRedirect('Data pelanggan berhasil disimpan.','/admin/pelanggan');
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         error_log('form pelanggan: '.$e->getMessage());
@@ -33,7 +33,7 @@ require_once __DIR__ . '/../includes/helpers.php';
       <!-- FORM EDIT PELANGGAN SESUAI FIGMA (KARTU TUNGGAL DATA PELANGGAN) -->
       <div class="max-w-xl">
         <?php if ($formError !== ''): ?><div role="alert" class="mb-5 rounded-2xl border border-gray-200 bg-white-light px-5 py-4 text-sm font-medium text-danger-dark"><?= masterHtml($formError) ?></div><?php endif; ?>
-        <form action="edit_pelanggan.php?id=<?= (int)$id ?>" method="POST" class="bg-white-light rounded-3xl p-7 lg:p-8 border border-gray-200">
+        <form action="/admin/edit-pelanggan?id=<?= (int)$id ?>" method="POST" class="bg-white-light rounded-3xl p-7 lg:p-8 border border-gray-200">
           <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
           <h2 class="text-xl font-bold text-blue-darker tracking-tight mb-6">Data Pelanggan</h2>
 
@@ -71,7 +71,7 @@ require_once __DIR__ . '/../includes/helpers.php';
 
           <!-- Tombol Aksi Bawah: Batal & Simpan Perubahan -->
           <div class="mt-12 pt-6 flex items-center justify-end gap-3.5">
-            <a href="pelanggan.php"
+            <a href="/admin/pelanggan"
                class="px-8 py-2.5 rounded-full border border-tosca-dark text-tosca-dark hover:bg-tosca-dark-hover hover:text-white-light text-sm font-semibold transition text-center cursor-pointer">
               Batal
             </a>

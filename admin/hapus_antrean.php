@@ -15,7 +15,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 $dariRiwayat = ($_POST['from'] ?? '') === 'riwayat';
-$urlKembali = $dariRiwayat ? 'riwayat.php' : 'antrean.php';
+$urlKembali = $dariRiwayat ? '/admin/riwayat' : '/admin/antrean';
 $jenisData = $dariRiwayat ? 'riwayat' : 'antrean';
 $namaToken = $dariRiwayat ? 'csrf_hapus_riwayat' : 'csrf_hapus_antrean';
 $token = $_POST[$namaToken] ?? '';

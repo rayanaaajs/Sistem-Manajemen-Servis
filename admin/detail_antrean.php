@@ -14,8 +14,8 @@ $parameterDashboard = [];
 foreach (['range', 'start_date', 'end_date'] as $key) {
   if (is_string($_GET[$key] ?? null)) $parameterDashboard[$key] = $_GET[$key];
 }
-$urlDashboard = 'dashboard.php' . ($parameterDashboard ? '?' . http_build_query($parameterDashboard) : '');
-$urlKembali = $dariRiwayat ? 'riwayat.php' : ($dariDashboard ? $urlDashboard : 'antrean.php');
+$urlDashboard = '/admin/dashboard' . ($parameterDashboard ? '?' . http_build_query($parameterDashboard) : '');
+$urlKembali = $dariRiwayat ? '/admin/riwayat' : ($dariDashboard ? $urlDashboard : '/admin/antrean');
 
 $kembaliDenganPesan = static function (string $pesan) use ($urlKembali): void {
   $flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE;
@@ -125,14 +125,14 @@ $data['sparepart_total'] = $total_sparepart;
 if (sipTutup($data)) {
   $dariRiwayat = true;
   $dariDashboard = false;
-  $urlKembali = 'riwayat.php';
+  $urlKembali = '/admin/riwayat';
 } elseif (sipTerminal($data)) {
   $dariRiwayat = false;
   $dariDashboard = true;
   $urlKembali = $urlDashboard;
 } else {
   $dariRiwayat = false;
-  if (!$dariDashboard) $urlKembali = 'antrean.php';
+  if (!$dariDashboard) $urlKembali = '/admin/antrean';
 }
 $page_title = $dariRiwayat ? 'Detail Riwayat' : 'Detail Antrean';
 $active_menu = $dariRiwayat ? 'riwayat' : ($dariDashboard ? 'dashboard' : 'antrean');
@@ -536,7 +536,7 @@ $status_tampil_detail = match (strtolower(trim($status_val))) {
       </a>
       <?php if (!$dariRiwayat): ?>
         <a
-          href="<?= e('edit_antrean.php?' . http_build_query(['nota' => $data['no_nota']] + ($dariDashboard ? ['from' => 'dashboard'] + $parameterDashboard : []))) ?>"
+          href="<?= e('/admin/edit-antrean?' . http_build_query(['nota' => $data['no_nota']] + ($dariDashboard ? ['from' => 'dashboard'] + $parameterDashboard : []))) ?>"
           class="px-8 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-sm font-semibold transition text-center cursor-pointer">
           <?= sipTerminal($data) ? 'Finalisasi' : 'Edit Antrean' ?>
         </a>

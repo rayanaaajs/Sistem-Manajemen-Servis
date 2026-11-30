@@ -1,4 +1,10 @@
 <?php
+// Folder sparepart sudah memiliki index bisnis. Teruskan request fallback
+// ke router; lanjutkan halaman hanya setelah router memilih handler ini.
+if (!defined('SIPASTI_ROUTE_DISPATCHED')) {
+    require_once dirname(__DIR__) . '/router.php';
+    return;
+}
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/koneksi.php';
@@ -108,7 +114,7 @@ require_once __DIR__ . '/../includes/header.php';
 
   <!-- Kanan: Tombol + Tambah Sparepart (HANYA UNTUK ADMIN) -->
   <?php if (isset($_SESSION['role']) && strtolower($_SESSION['role']) === 'admin'): ?>
-    <a href="tambah.php" class="inline-flex items-center justify-center gap-1.5 px-12 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-xs font-semibold transition-all whitespace-nowrap self-start sm:self-auto cursor-pointer">
+    <a href="/sparepart/tambah" class="inline-flex items-center justify-center gap-1.5 px-12 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-xs font-semibold transition-all whitespace-nowrap self-start sm:self-auto cursor-pointer">
       <span class="text-sm font-bold">+</span>
       <span>Tambah Sparepart</span>
     </a>
@@ -194,14 +200,14 @@ require_once __DIR__ . '/../includes/header.php';
 
                 <!-- Tombol Edit (HANYA UNTUK ADMIN) -->
                 <?php if (isset($_SESSION['role']) && strtolower($_SESSION['role']) === 'admin'): ?>
-                  <a href="edit.php?id=<?= (int) $row['id'] ?>"
+                  <a href="/sparepart/edit?id=<?= (int) $row['id'] ?>"
                     class="px-3.5 py-2 rounded-full border border-tosca-darker text-tosca-darker hover:bg-tosca-darker hover:text-white-light text-xs font-semibold transition cursor-pointer">
                     Edit
                   </a>
                 <?php endif; ?>
 
                 <!-- Tombol Detail (BISA DILIHAT SEMUA ROLE) -->
-                <a href="detail.php?id=<?= (int) $row['id'] ?>"
+                <a href="/sparepart/detail?id=<?= (int) $row['id'] ?>"
                   class="px-3.5 py-2 rounded-full bg-tosca-dark hover:bg-tosca-dark-hover text-white-light text-xs font-semibold transition cursor-pointer">
                   Detail
                 </a>
@@ -366,7 +372,7 @@ require_once __DIR__ . '/../includes/header.php';
         Yakin ingin menghapus <strong id="namaHapusSparepart" class="text-blue-darker"></strong>?
         Tindakan ini tidak dapat dibatalkan.
       </p>
-      <form action="hapus.php" method="POST" id="formHapusSparepart" class="flex flex-col-reverse gap-3 sm:flex-row">
+      <form action="/sparepart/hapus" method="POST" id="formHapusSparepart" class="flex flex-col-reverse gap-3 sm:flex-row">
         <input type="hidden" name="csrf_sparepart" value="<?= e($_SESSION['csrf_sparepart']) ?>">
         <input type="hidden" name="id_sparepart" id="idHapusSparepart" value="">
         <button type="button" id="batalHapusSparepart" class="flex-1 rounded-full border border-tosca-dark px-5 py-3 text-sm font-semibold text-tosca-dark transition hover:bg-white-hover">Batal</button>
