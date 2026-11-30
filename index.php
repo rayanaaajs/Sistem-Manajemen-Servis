@@ -1,4 +1,3 @@
 <?php
 
-header('Location: /lacak', true, 302);
-exit;
+require_once __DIR__ . '/router.php';
