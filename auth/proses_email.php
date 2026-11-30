@@ -74,8 +74,18 @@ try {
     $mail->SMTPAuth = true;
     $mail->Username = $smtpEmail;
     $mail->Password = $smtpPass;
-    $mail->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
-    $mail->Port = 465;
+    $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
+    $mail->Port = 587;
+    // Log hanya kegagalan koneksi; jangan log percakapan SMTP atau kredensial.
+    $mail->SMTPDebug = \PHPMailer\PHPMailer\SMTP::DEBUG_CONNECTION;
+    $mail->Debugoutput = static function ($message, $level): void {
+        if (
+            $level === \PHPMailer\PHPMailer\SMTP::DEBUG_CONNECTION &&
+            (str_starts_with($message, 'Connection failed. Error #') || $message === 'Connection: opened')
+        ) {
+            error_log('SMTP connection: ' . $message);
+        }
+    };
     $mail->Timeout = 15;
     $mail->CharSet = 'UTF-8';
     $mail->setFrom($smtpEmail, 'Admin Singhasari Computer');
