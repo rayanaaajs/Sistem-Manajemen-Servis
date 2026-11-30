@@ -85,7 +85,7 @@ if ($nota === '' || strlen($nota) > 10 || $idKaryawan <= 0) {
 $dariRiwayat = ($_GET['from'] ?? '') === 'riwayat';
 $page_title = $dariRiwayat ? 'Detail Riwayat' : 'Detail Servis';
 $active_menu = $dariRiwayat ? 'riwayat' : 'dashboard';
-$urlKembali = $dariRiwayat ? '/admin/riwayat' : '/teknisi/dashboard';
+$urlKembali = $dariRiwayat ? '../admin/riwayat.php' : 'dashboard.php';
 
 require_once __DIR__ . '/../includes/header.php';
 ?>
@@ -525,7 +525,7 @@ require_once __DIR__ . '/../includes/header.php';
     </a>
     <?php if (!$dariRiwayat && !in_array($servis['status_pengerjaan'], ['Selesai', 'Dibatalkan'], true)): ?>
       <a
-        href="/teknisi/edit-servis?nota=<?= urlencode((string) $servis['no_nota']) ?>"
+        href="/teknisi/edit_servis.php?nota=<?= urlencode((string) $servis['no_nota']) ?>"
         class="inline-flex min-w-48 items-center justify-center rounded-full bg-orange px-8 py-3 text-sm font-semibold text-white-light transition hover:bg-orange-hover">
         Edit Servis
       </a>

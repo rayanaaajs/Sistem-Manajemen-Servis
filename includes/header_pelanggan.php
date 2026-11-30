@@ -1,6 +1,9 @@
 <?php
-// Aset publik selalu memakai URL absolut dari root aplikasi.
-$base = '/';
+// Logika base path biar CSS dan gambar selalu ke-load
+$__jobsheetRoot = dirname(__DIR__);
+$__scriptDir = dirname($_SERVER['SCRIPT_FILENAME']);
+$__rel = ltrim(str_replace('\\', '/', substr($__scriptDir, strlen($__jobsheetRoot))), '/');
+$base = $__rel === '' ? '' : str_repeat('../', substr_count($__rel, '/') + 1);
 ?>
 <!DOCTYPE html>
 <html lang="id">

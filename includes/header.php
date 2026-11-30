@@ -10,11 +10,11 @@ date_default_timezone_set('Asia/Jakarta');
 
 $currentPage = basename($_SERVER['PHP_SELF']);
 
-// Identitas folder tetap mengikuti file internal; URL aset selalu dari root.
+// Logika base path biar CSS dan gambar selalu ke-load
 $__jobsheetRoot = dirname(__DIR__);
 $__scriptDir = dirname($_SERVER['SCRIPT_FILENAME']);
 $__rel = ltrim(str_replace('\\', '/', substr($__scriptDir, strlen($__jobsheetRoot))), '/');
-$base = '/';
+$base = $__rel === '' ? '' : str_repeat('../', substr_count($__rel, '/') + 1);
 
 // ==============================================================================
 // ROLE: diambil dari session. Kalau session belum ada (masih tahap dev),
@@ -59,7 +59,7 @@ $search_placeholder = $search_placeholder ?? 'Cari nomor nota';
         <!-- Navigation Menu -->
         <nav class="flex-1 px-5 mt-4 space-y-2">
             <!-- Link Dashboard (admin/dashboard.php atau teknisi/dashboard.php) -->
-            <a href="/<?= e($folder_role) ?>/dashboard"
+            <a href="<?= $base . $folder_role ?>/dashboard.php"
                 class="flex items-center gap-4 px-4 py-3.5 rounded-xl font-medium transition-all <?= (strtolower($active_menu ?? '') === 'dashboard' || $currentPage === 'dashboard.php') ? 'bg-orange text-white-light' : 'text-gray-300 hover:text-white-light hover:bg-white/10' ?>">
                 <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" viewBox="0 0 24 24">
                     <path d="M0 0h24v24H0z" fill="none" />
@@ -69,7 +69,7 @@ $search_placeholder = $search_placeholder ?? 'Cari nomor nota';
             </a>
 
             <?php if ($is_admin): ?>
-                <a href="/admin/karyawan"
+                <a href="<?= $base ?>admin/karyawan.php"
                     class="flex items-center gap-4 px-4 py-3.5 rounded-xl font-medium transition-all <?= ((isset($active_menu) && $active_menu === 'karyawan') || $currentPage === 'karyawan.php') ? 'bg-orange text-white-light' : 'text-gray-300 hover:text-white-light hover:bg-white/10' ?>">
                     <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" viewBox="0 0 24 24">
                         <path d="M0 0h24v24H0z" fill="none" />
@@ -78,7 +78,7 @@ $search_placeholder = $search_placeholder ?? 'Cari nomor nota';
                     Karyawan
                 </a>
 
-                <a href="/admin/antrean"
+                <a href="<?= $base ?>admin/antrean.php"
                     class="flex items-center gap-4 px-4 py-3.5 rounded-xl font-medium transition-all <?= ((isset($active_menu) && $active_menu === 'antrean') || $currentPage === 'antrean.php') ? 'bg-orange text-white-light' : 'text-gray-300 hover:text-white-light hover:bg-white/10' ?>">
                     <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" viewBox="0 0 24 24">
                         <path d="M0 0h24v24H0z" fill="none" />
@@ -87,7 +87,7 @@ $search_placeholder = $search_placeholder ?? 'Cari nomor nota';
                     Antrean
                 </a>
 
-                <a href="/admin/pelanggan"
+                <a href="<?= $base ?>admin/pelanggan.php"
                     class="flex items-center gap-4 px-4 py-3.5 rounded-xl font-medium transition-all <?= ((isset($active_menu) && $active_menu === 'pelanggan') || $currentPage === 'pelanggan.php') ? 'bg-orange text-white-light' : 'text-gray-300 hover:text-white-light hover:bg-white/10' ?>">
                     <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" viewBox="0 0 24 24">
                         <path d="M0 0h24v24H0z" fill="none" />
@@ -101,7 +101,7 @@ $search_placeholder = $search_placeholder ?? 'Cari nomor nota';
             <?php endif; ?>
 
             <!-- Link Sparepart (ikut folder sesuai role) -->
-            <a href="/sparepart/daftar"
+            <a href="<?= $base ?>sparepart/index.php"
                 class="flex items-center gap-4 px-4 py-3.5 rounded-xl font-medium transition-all <?= ((isset($active_menu) && $active_menu === 'sparepart') || $currentPage === 'sparepart.php') ? 'bg-orange text-white-light' : 'text-gray-300 hover:text-white-light hover:bg-white/10' ?>">
                 <svg xmlns="http://www.w3.org/2000/svg" width="1.5em" height="1.5em" viewBox="0 0 16 16">
                     <path d="M0 0h16v16H0z" fill="none" />
@@ -111,7 +111,7 @@ $search_placeholder = $search_placeholder ?? 'Cari nomor nota';
             </a>
 
             <?php if (in_array($role, ['admin', 'teknisi'], true)): ?>
-                <a href="/admin/riwayat"
+                <a href="<?= $base ?>admin/riwayat.php"
                     class="flex items-center gap-4 px-4 py-3.5 rounded-xl font-medium transition-all <?= (strtolower($active_menu ?? '') === 'riwayat' || $currentPage === 'riwayat.php') ? 'bg-orange text-white-light' : 'text-gray-300 hover:text-white-light hover:bg-white/10' ?>">
 
                     <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" viewBox="0 0 24 24">
@@ -190,7 +190,7 @@ $search_placeholder = $search_placeholder ?? 'Cari nomor nota';
                             <p class="text-xs text-white-dark-active"><?= e($role_label) ?></p>
                         </div>
 
-                        <form action="/logout" method="POST">
+                        <form action="<?= $base ?>auth/logout.php" method="POST">
                             <button type="submit"
                                 class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-danger hover:bg-danger-light transition cursor-pointer">
                                 <svg class="w-8 h-8 pr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">

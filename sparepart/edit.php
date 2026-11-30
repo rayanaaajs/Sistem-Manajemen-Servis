@@ -22,7 +22,7 @@ $idSparepart = is_scalar($idRaw)
 
 if ($idSparepart === false) {
   $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'ID sparepart tidak valid.'];
-  header('Location: /sparepart/daftar');
+  header('Location: index.php');
   exit;
 }
 
@@ -38,13 +38,13 @@ try {
   $row = $stmt->fetch(PDO::FETCH_ASSOC);
   if (!$row) {
     $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'Sparepart tidak ditemukan.'];
-    header('Location: /sparepart/daftar');
+    header('Location: index.php');
     exit;
   }
 } catch (PDOException $e) {
   error_log('sparepart/edit.php (load): ' . $e->getMessage());
   $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'Gagal memuat sparepart.'];
-  header('Location: /sparepart/daftar');
+  header('Location: index.php');
   exit;
 }
 
@@ -124,7 +124,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $_SESSION['flash_sparepart'] = ['tipe' => 'success', 'pesan' => 'Sparepart berhasil diperbarui.'];
-    header('Location: /sparepart/daftar');
+    header('Location: index.php');
     exit;
   } catch (InvalidArgumentException | RuntimeException $e) {
     $pesan_error = $e->getMessage();
@@ -157,7 +157,7 @@ require_once __DIR__ . '/../includes/header.php';
 <?php endif; ?>
 
 <!-- FORM EDIT SPAREPART SESUAI DESAIN FIGMA (2 KOLOM: FORM DATA & RINGKASAN) -->
-<form action="/sparepart/edit?id=<?= (int) $idSparepart ?>" method="POST" class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+<form action="edit.php?id=<?= (int) $idSparepart ?>" method="POST" class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
   <input type="hidden" name="csrf_sparepart" value="<?= e($_SESSION['csrf_sparepart']) ?>">
 
   <!-- ==========================================
@@ -216,7 +216,7 @@ require_once __DIR__ . '/../includes/header.php';
 
     <!-- Tombol Aksi Bawah: Batal & Simpan Perubahan -->
     <div class="mt-12 pt-6 flex items-center justify-end gap-3.5">
-      <a href="/sparepart/daftar"
+      <a href="index.php"
         class="px-8 py-2.5 rounded-full border border-tosca-dark text-tosca-dark hover:bg-tosca-dark-hover hover:text-white-light text-sm font-semibold transition text-center cursor-pointer">
         Batal
       </a>

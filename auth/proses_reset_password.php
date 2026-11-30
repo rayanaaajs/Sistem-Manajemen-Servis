@@ -1,13 +1,13 @@
 <?php
 // Panggil koneksi database
-require __DIR__ . '/../includes/koneksi.php';
+require '../includes/koneksi.php';
 
 $token = $_POST['token'] ?? '';
 $pass1 = $_POST['new_password'] ?? '';
 $pass2 = $_POST['confirm_password'] ?? '';
 
 if (empty($token)) {
-    echo "<script>alert('Token tidak valid!'); window.location.href='/login';</script>";
+    echo "<script>alert('Token tidak valid!'); window.location.href='login.php';</script>";
     exit;
 }
 
@@ -29,7 +29,7 @@ try {
         $waktu_expired = strtotime($user['token_expired']);
 
         if ($waktu_sekarang > $waktu_expired) {
-            echo "<script>alert('Link reset password sudah kadaluarsa! Silakan minta link baru.'); window.location.href='/lupa-password';</script>";
+            echo "<script>alert('Link reset password sudah kadaluarsa! Silakan minta link baru.'); window.location.href='lupa_password.php';</script>";
             exit;
         }
 
@@ -43,9 +43,9 @@ try {
             'id' => $user['id_karyawan']
         ]);
 
-        echo "<script>alert('Berhasil! Password telah diubah. Silakan login.'); window.location.href='/login';</script>";
+        echo "<script>alert('Berhasil! Password telah diubah. Silakan login.'); window.location.href='login.php';</script>";
     } else {
-        echo "<script>alert('Token tidak ditemukan atau sudah pernah digunakan!'); window.location.href='/login';</script>";
+        echo "<script>alert('Token tidak ditemukan atau sudah pernah digunakan!'); window.location.href='login.php';</script>";
     }
 
 } catch (PDOException $e) {

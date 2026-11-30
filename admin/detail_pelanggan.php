@@ -8,7 +8,7 @@ $active_menu = 'pelanggan';
 $id_pelanggan = (int)($_GET['id'] ?? 0);
 
 if ($id_pelanggan <= 0) {
-    echo "<script>alert('ID Pelanggan tidak ditemukan!'); window.location.href='/admin/pelanggan';</script>";
+    echo "<script>alert('ID Pelanggan tidak ditemukan!'); window.location.href='pelanggan.php';</script>";
     exit;
 }
 
@@ -21,7 +21,7 @@ try {
     $pelanggan = $stmt->fetch(PDO::FETCH_ASSOC);
 
     if (!$pelanggan) {
-        echo "<script>alert('Data pelanggan tidak ditemukan!'); window.location.href='/admin/pelanggan';</script>";
+        echo "<script>alert('Data pelanggan tidak ditemukan!'); window.location.href='pelanggan.php';</script>";
         exit;
     }
 
@@ -29,7 +29,7 @@ try {
     $stmtCount->execute(['id' => $id_pelanggan]);
     $jumlah_servis = (int)$stmtCount->fetchColumn();
 } catch (PDOException $e) {
-    echo "<script>alert('Terjadi kesalahan database: " . addslashes($e->getMessage()) . "'); window.location.href='/admin/pelanggan';</script>";
+    echo "<script>alert('Terjadi kesalahan database: " . addslashes($e->getMessage()) . "'); window.location.href='pelanggan.php';</script>";
     exit;
 }
 
@@ -90,11 +90,11 @@ require_once __DIR__ . '/../includes/helpers.php';
 
           <!-- Tombol Aksi Bawah -->
           <div class="mt-10 pt-6 flex items-center justify-end gap-3.5">
-            <a href="/admin/pelanggan"
+            <a href="pelanggan.php"
                class="px-8 py-3 rounded-full border border-tosca-dark text-tosca-dark hover:bg-tosca-dark-hover hover:text-white-light text-sm font-semibold transition text-center cursor-pointer">
               Kembali
             </a>
-            <a href="/admin/edit-pelanggan?id=<?= (int)$pelanggan['id_pelanggan'] ?>"
+            <a href="edit_pelanggan.php?id=<?= (int)$pelanggan['id_pelanggan'] ?>"
                class="px-8 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-sm font-semibold transition text-center cursor-pointer">
               Edit Pelanggan
             </a>

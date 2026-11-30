@@ -18,9 +18,9 @@ try {
     }
     $stmt=$pdo->prepare('DELETE FROM karyawan WHERE id_karyawan=:id'); $stmt->execute(['id'=>$id]);
     if ($stmt->rowCount()!==1) throw new DomainException('Karyawan tidak ditemukan.');
-    $pdo->commit(); masterRedirect('Karyawan berhasil dihapus.','/admin/karyawan');
+    $pdo->commit(); masterRedirect('Karyawan berhasil dihapus.','karyawan.php');
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) $pdo->rollBack();
     error_log('hapus_karyawan.php: '.$e->getMessage());
-    masterRedirect($e instanceof DomainException ? $e->getMessage() : 'Gagal menghapus karyawan.','/admin/karyawan');
+    masterRedirect($e instanceof DomainException ? $e->getMessage() : 'Gagal menghapus karyawan.','karyawan.php');
 }

@@ -186,11 +186,11 @@ require_once __DIR__ . '/../includes/header.php';
           </span>
           <div class="flex gap-2 shrink-0">
             <!-- Link diubah mengarah ke file yang udah kita bikin -->
-            <a href="/teknisi/edit-servis?nota=<?= urlencode($s['nota']) ?>"
+            <a href="edit_servis.php?nota=<?= urlencode($s['nota']) ?>"
               class="px-5 py-2 rounded-full border border-tosca-darker text-tosca-darker hover:bg-tosca-darker hover:text-white-light text-xs font-semibold transition">
               Edit
             </a>
-            <a href="/teknisi/detail-servis?nota=<?= urlencode($s['nota']) ?>"
+            <a href="detail_servis.php?nota=<?= urlencode($s['nota']) ?>"
               class="px-5 py-2 rounded-full bg-tosca-dark hover:bg-tosca-dark-hover text-white-light text-xs font-semibold transition">
               Detail
             </a>

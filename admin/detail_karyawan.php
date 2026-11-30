@@ -8,7 +8,7 @@ $active_menu = 'karyawan';
 $id_karyawan = (int)($_GET['id'] ?? 0);
 
 if ($id_karyawan <= 0) {
-    echo "<script>alert('ID Karyawan tidak ditemukan!'); window.location.href='/admin/karyawan';</script>";
+    echo "<script>alert('ID Karyawan tidak ditemukan!'); window.location.href='karyawan.php';</script>";
     exit;
 }
 
@@ -22,7 +22,7 @@ try {
     $karyawan = $stmt->fetch(PDO::FETCH_ASSOC);
 
     if (!$karyawan) {
-        echo "<script>alert('Data karyawan tidak ditemukan!'); window.location.href='/admin/karyawan';</script>";
+        echo "<script>alert('Data karyawan tidak ditemukan!'); window.location.href='karyawan.php';</script>";
         exit;
     }
 
@@ -39,7 +39,7 @@ try {
     $total_unit_aktif = (int)($rekap['aktif'] ?? 0);
     $total_unit_selesai = (int)($rekap['selesai'] ?? 0);
 } catch (PDOException $e) {
-    error_log('detail_karyawan.php: '.$e->getMessage()); echo "<script>alert('Gagal memuat karyawan.'); window.location.href='/admin/karyawan';</script>";
+    error_log('detail_karyawan.php: '.$e->getMessage()); echo "<script>alert('Gagal memuat karyawan.'); window.location.href='karyawan.php';</script>";
     exit;
 }
 
@@ -116,11 +116,11 @@ require_once __DIR__ . '/../includes/helpers.php';
 
           <!-- Tombol Aksi Bawah: Kembali & Edit -->
           <div class="mt-10 pt-6 flex items-center justify-end gap-3.5">
-            <a href="/admin/karyawan"
+            <a href="karyawan.php"
                class="px-8 py-3 rounded-full border border-tosca-dark text-tosca-dark hover:bg-tosca-dark-hover hover:text-white-light text-sm font-semibold transition text-center cursor-pointer">
               Kembali
             </a>
-            <a href="/admin/edit-karyawan?id=<?= (int)$karyawan['id_karyawan'] ?>"
+            <a href="edit_karyawan.php?id=<?= (int)$karyawan['id_karyawan'] ?>"
                class="px-8 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-sm font-semibold transition text-center cursor-pointer">
               Edit Karyawan
             </a>

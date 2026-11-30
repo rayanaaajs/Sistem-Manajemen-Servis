@@ -9,8 +9,8 @@ $parameterDashboard = [];
 foreach (['range', 'start_date', 'end_date'] as $key) {
   if (is_string($_GET[$key] ?? null)) $parameterDashboard[$key] = $_GET[$key];
 }
-$urlDashboard = '/admin/dashboard' . ($parameterDashboard ? '?' . http_build_query($parameterDashboard) : '');
-$urlKembali = $dariDashboard ? $urlDashboard : '/admin/antrean';
+$urlDashboard = 'dashboard.php' . ($parameterDashboard ? '?' . http_build_query($parameterDashboard) : '');
+$urlKembali = $dariDashboard ? $urlDashboard : 'antrean.php';
 $urlKembaliJs = json_encode($urlKembali, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 
 $notaInput = $_GET['nota'] ?? $_POST['no_nota'] ?? '';
@@ -181,7 +181,7 @@ try {
   }
 
   $data['sparepart_total'] = (float)$total_sparepart;
-  if (sipTutup($data)) { header('Location: /admin/detail-antrean?'.http_build_query(['nota'=>$no_nota,'from'=>'riwayat']),true,303); exit; }
+  if (sipTutup($data)) { header('Location: detail_antrean.php?'.http_build_query(['nota'=>$no_nota,'from'=>'riwayat']),true,303); exit; }
   $stmtTek = $pdo->prepare("
         SELECT k.id_karyawan, k.nama_karyawan,
                CASE WHEN LOWER(k.peran) = 'teknisi' AND LOWER(COALESCE(k.status, 'aktif')) = 'aktif' THEN 1 ELSE 0 END AS aktif,
@@ -305,7 +305,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
 
 <!-- FORM 3 KOLOM -->
 <form
-  action="<?= e('/admin/edit-antrean?' . http_build_query(['nota' => $data['no_nota']] + ($dariDashboard ? ['from' => 'dashboard'] + $parameterDashboard : []))) ?>"
+  action="<?= e('edit_antrean.php?' . http_build_query(['nota' => $data['no_nota']] + ($dariDashboard ? ['from' => 'dashboard'] + $parameterDashboard : []))) ?>"
   method="POST"
   id="formEditAntrean"
   class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">

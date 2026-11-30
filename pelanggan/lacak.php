@@ -133,7 +133,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$data_servis && $pesan_error !== '') {
     $_SESSION['flash_lacak'] = ['pesan' => $pesan_error, 'nota' => $nota_input];
-    header('Location: /lacak', true, 303);
+    header('Location: lacak.php', true, 303);
     exit;
 }
 

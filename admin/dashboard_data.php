@@ -69,8 +69,8 @@ $parameterRentang = ['range' => $rentang];
 if ($rentang === 'custom') {
     $parameterRentang += ['start_date' => $tanggalMulaiCustom, 'end_date' => $tanggalAkhirCustom];
 }
-$urlDashboard = '/admin/dashboard?' . http_build_query($parameterRentang);
-$urlDetailDashboard = static fn(string $nota): string => '/admin/detail-antrean?' . http_build_query(
+$urlDashboard = 'dashboard.php?' . http_build_query($parameterRentang);
+$urlDetailDashboard = static fn(string $nota): string => 'detail_antrean.php?' . http_build_query(
     ['nota' => $nota, 'from' => 'dashboard'] + $parameterRentang
 );
 
@@ -234,7 +234,7 @@ $selesai_awal = 0;
 $selesai_akhir = 0;
 
 $urlHalamanSelesai = static function (int $halaman) use ($parameterRentang, $selesai_cari): string {
-    return '/admin/dashboard?' . http_build_query($parameterRentang + [
+    return 'dashboard.php?' . http_build_query($parameterRentang + [
         'selesai_q' => $selesai_cari,
         'selesai_page' => max(1, $halaman),
     ]) . '#servis-selesai';

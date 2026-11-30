@@ -82,7 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $stmt->execute();
 
     $_SESSION['flash_sparepart'] = ['tipe' => 'success', 'pesan' => 'Sparepart berhasil ditambahkan.'];
-    header('Location: /sparepart/daftar');
+    header('Location: index.php');
     exit;
   } catch (InvalidArgumentException $e) {
     $pesan_error = $e->getMessage();
@@ -107,7 +107,7 @@ require_once __DIR__ . '/../includes/header.php';
 
 <!-- FORM TAMBAH SPAREPART SESUAI DESAIN FIGMA -->
 <div class="max-w-xl">
-  <form action="/sparepart/tambah" method="POST" class="bg-white-light rounded-3xl p-7 lg:p-8 shadow-sm border border-white-hover/60">
+  <form action="tambah.php" method="POST" class="bg-white-light rounded-3xl p-7 lg:p-8 shadow-sm border border-white-hover/60">
     <input type="hidden" name="csrf_sparepart" value="<?= e($_SESSION['csrf_sparepart']) ?>">
     <h2 class="text-xl font-bold text-blue-darker tracking-tight mb-6">Data Sparepart</h2>
 
@@ -160,7 +160,7 @@ require_once __DIR__ . '/../includes/header.php';
 
     <!-- Tombol Aksi Bawah: Batal & Tambah Sparepart -->
     <div class="mt-12 pt-6 flex items-center justify-end gap-3.5">
-      <a href="/sparepart/daftar"
+      <a href="index.php"
         class="px-8 py-2.5 rounded-full border border-blue-darker text-blue-darker hover:bg-white-hover text-sm font-bold transition text-center cursor-pointer">
         Batal
       </a>

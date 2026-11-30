@@ -9,7 +9,7 @@ require_once __DIR__ . '/../includes/master_rules.php';
 masterAdmin();
 $formError=''; $oldInput=[];
 try { $id_karyawan=masterId($_GET['id'] ?? $_POST['id'] ?? null); }
-catch (DomainException $e) { masterRedirect($e->getMessage(),'/admin/karyawan'); }
+catch (DomainException $e) { masterRedirect($e->getMessage(),'karyawan.php'); }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     masterVerify();
     try {
@@ -29,7 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($stmt->fetchColumn()) throw new DomainException('Username atau email sudah digunakan.');
         $stmt=$pdo->prepare('UPDATE karyawan SET nama_karyawan=:nama,username=:username,email=:email,status=:status WHERE id_karyawan=:id');
         $stmt->execute(['nama'=>$nama,'username'=>$username,'email'=>$email,'status'=>$status,'id'=>$id_karyawan]);
-        $pdo->commit(); masterRedirect('Data karyawan berhasil diperbarui.','/admin/karyawan');
+        $pdo->commit(); masterRedirect('Data karyawan berhasil diperbarui.','karyawan.php');
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         error_log('edit_karyawan.php: '.$e->getMessage());
@@ -44,7 +44,7 @@ try {
     $unitAktif=masterUnitAktif($pdo,$id_karyawan);
     $kunciNonaktif=strtolower($karyawan['peran'])==='admin' || $unitAktif>0;
 } catch (Throwable $e) {
-    error_log('edit_karyawan.php (load): '.$e->getMessage()); masterRedirect('Gagal memuat karyawan.','/admin/karyawan');
+    error_log('edit_karyawan.php (load): '.$e->getMessage()); masterRedirect('Gagal memuat karyawan.','karyawan.php');
 }
 $status_saat_ini = $kunciNonaktif ? 'Aktif' : ($karyawan['status'] ?? 'Aktif');
 if (!$kunciNonaktif && in_array($oldInput['status_karyawan'] ?? '', ['Aktif','Nonaktif'],true)) $status_saat_ini=$oldInput['status_karyawan'];
@@ -54,7 +54,7 @@ require_once __DIR__ . '/../includes/helpers.php';
 ?>
 
       <?php if ($formError !== ''): ?><div role="alert" class="mb-5 rounded-2xl border border-gray-200 bg-white-light px-5 py-4 text-sm font-medium text-danger-dark"><?= masterHtml($formError) ?></div><?php endif; ?>
-      <form action="/admin/edit-karyawan?id=<?= $id_karyawan ?>" method="POST" class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+      <form action="edit_karyawan.php?id=<?= $id_karyawan ?>" method="POST" class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
         <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
         <input type="hidden" name="id" value="<?= $id_karyawan ?>">
 
@@ -118,12 +118,12 @@ require_once __DIR__ . '/../includes/helpers.php';
                 <p class="text-sm font-bold text-blue-darker">Kirim Tautan Reset Password</p>
                 <p class="text-xs text-blue-darker/70 mt-0.5">Kirimkan link ke <span class="font-bold"><?= htmlspecialchars($karyawan['email']) ?></span> untuk perbarui sandi.</p>
               </div>
-              <a href="/proses-email?email=<?= urlencode($karyawan['email']) ?>&id=<?= $id_karyawan ?>" onclick="return confirm('Yakin ingin mengirim link reset password?')" class="px-5 py-2.5 rounded-full bg-orange hover:bg-orange-hover text-white-light text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0">Kirim Link Reset</a>
+              <a href="../auth/proses_email.php?email=<?= urlencode($karyawan['email']) ?>&id=<?= $id_karyawan ?>" onclick="return confirm('Yakin ingin mengirim link reset password?')" class="px-5 py-2.5 rounded-full bg-orange hover:bg-orange-hover text-white-light text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0">Kirim Link Reset</a>
             </div>
           </div>
 
           <div class="mt-8 pt-6 flex items-center justify-end gap-3.5">
-            <a href="/admin/karyawan" class="px-8 py-3 rounded-full border border-tosca-dark text-tosca-dark hover:bg-tosca-dark-hover hover:text-white-hover text-sm font-bold transition text-center cursor-pointer">Batal</a>
+            <a href="karyawan.php" class="px-8 py-3 rounded-full border border-tosca-dark text-tosca-dark hover:bg-tosca-dark-hover hover:text-white-hover text-sm font-bold transition text-center cursor-pointer">Batal</a>
             <button type="submit" class="px-8 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-sm font-semibold transition cursor-pointer">Simpan Perubahan</button>
           </div>
         </div>

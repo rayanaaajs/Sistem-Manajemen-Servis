@@ -21,7 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $token = is_string($_POST['csrf_sparepart'] ?? null) ? $_POST['csrf_sparepart'] : '';
 if ($token === '' || !hash_equals((string) $_SESSION['csrf_sparepart'], $token)) {
     $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'Sesi formulir tidak valid. Muat ulang halaman.'];
-    header('Location: /sparepart/daftar');
+    header('Location: index.php');
     exit;
 }
 
@@ -32,7 +32,7 @@ $idSparepart = is_scalar($idRaw)
 
 if ($idSparepart === false) {
     $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'ID sparepart tidak valid.'];
-    header('Location: /sparepart/daftar');
+    header('Location: index.php');
     exit;
 }
 
@@ -82,5 +82,5 @@ try {
     $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => $pesan];
 }
 
-header('Location: /sparepart/daftar');
+header('Location: index.php');
 exit;

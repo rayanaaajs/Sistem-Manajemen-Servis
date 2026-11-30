@@ -13,7 +13,7 @@ $idSparepart = is_scalar($idRaw)
 
 if ($idSparepart === false) {
   $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'ID sparepart tidak valid.'];
-  header('Location: /sparepart/daftar');
+  header('Location: index.php');
   exit;
 }
 
@@ -30,13 +30,13 @@ try {
 
   if (!$row) {
     $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'Sparepart tidak ditemukan.'];
-    header('Location: /sparepart/daftar');
+    header('Location: index.php');
     exit;
   }
 } catch (PDOException $e) {
   error_log('sparepart/detail.php: ' . $e->getMessage());
   $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'Gagal mengambil detail sparepart.'];
-  header('Location: /sparepart/daftar');
+  header('Location: index.php');
   exit;
 }
 
@@ -107,7 +107,7 @@ require_once __DIR__ . '/../includes/header.php';
 
     <!-- Tombol Aksi Bawah: Batal / Kembali Sesuai Desain Figma -->
     <div class="mt-12 pt-6 flex items-center justify-end gap-3.5">
-      <a href="/sparepart/daftar"
+      <a href="index.php"
         class="px-8 py-2.5 rounded-full border border-tosca-dark text-tosca-dark hover:bg-tosca-dark-hover hover:text-white-light text-sm font-semibold transition text-center cursor-pointer">
         Batal
       </a>
