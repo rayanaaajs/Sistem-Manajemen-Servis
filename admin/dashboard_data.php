@@ -514,6 +514,8 @@ try {
             FROM public.tracking_servis
             WHERE no_nota = s.no_nota
               AND status_pengerjaan = 'Menunggu Persetujuan'
+              -- Catatan pemeriksaan bukan permintaan persetujuan pekerjaan tambahan.
+              AND COALESCE(keterangan, '') <> 'Pemeriksaan kondisi awal diperbarui.'
             ORDER BY waktu_update DESC, id_tracking DESC
             LIMIT 1
         ) AS t ON TRUE

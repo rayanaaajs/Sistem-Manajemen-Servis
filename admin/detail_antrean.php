@@ -122,9 +122,18 @@ if (count($partsTek) > 1 && !empty($partsTek[1])) {
 }
 
 $data['sparepart_total'] = $total_sparepart;
-if (sipTutup($data)) { $dariRiwayat = true; $dariDashboard = false; $urlKembali = 'riwayat.php'; }
-elseif (sipTerminal($data)) { $dariRiwayat = false; $dariDashboard = true; $urlKembali = $urlDashboard; }
-else { $dariRiwayat = false; if (!$dariDashboard) $urlKembali = 'antrean.php'; }
+if (sipTutup($data)) {
+  $dariRiwayat = true;
+  $dariDashboard = false;
+  $urlKembali = 'riwayat.php';
+} elseif (sipTerminal($data)) {
+  $dariRiwayat = false;
+  $dariDashboard = true;
+  $urlKembali = $urlDashboard;
+} else {
+  $dariRiwayat = false;
+  if (!$dariDashboard) $urlKembali = 'antrean.php';
+}
 $page_title = $dariRiwayat ? 'Detail Riwayat' : 'Detail Antrean';
 $active_menu = $dariRiwayat ? 'riwayat' : ($dariDashboard ? 'dashboard' : 'antrean');
 $flashDashboard = null;
@@ -300,11 +309,11 @@ $status_tampil_detail = match (strtolower(trim($status_val))) {
 
         <div>
           <label class="block text-sm font-bold text-blue-darker mb-2">Kelengkapan</label>
-          <input
-            type="text"
-            value="<?= e($data['kelengkapan_barang'] ?: '-') ?>"
+          <textarea
+            rows="3"
+
             readonly
-            class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light-hover text-sm font-medium text-blue-darker focus:outline-none cursor-default" />
+            class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light-hover text-sm font-medium text-blue-darker focus:outline-none cursor-default"><?= e($data['kelengkapan_barang'] ?: '-') ?></textarea>
         </div>
 
         <div>
@@ -405,20 +414,20 @@ $status_tampil_detail = match (strtolower(trim($status_val))) {
 
       <div>
         <label class="block text-sm font-bold text-blue-darker mb-2">Keluhan Kerusakan</label>
-        <input
-          type="text"
-          value="<?= e($data['keluhan_kerusakan'] ?? '-') ?>"
+        <textarea
+          rows="3"
+
           readonly
-          class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light-hover text-sm font-medium text-blue-darker focus:outline-none cursor-default" />
+          class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light-hover text-sm font-medium text-blue-darker focus:outline-none cursor-default"><?= e($data['keluhan_kerusakan'] ?? '-') ?></textarea>
       </div>
 
       <div>
         <label class="block text-sm font-bold text-blue-darker mb-2">Catatan Cek Fisik</label>
-        <input
-          type="text"
-          value="<?= e($data['catatan_cek_fisik'] ?: '-') ?>"
+        <textarea
+          rows="3"
+
           readonly
-          class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light-hover text-sm font-medium text-blue-darker focus:outline-none cursor-default" />
+          class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light-hover text-sm font-medium text-blue-darker focus:outline-none cursor-default"><?= e($data['catatan_cek_fisik'] ?: '-') ?></textarea>
       </div>
 
       <div>

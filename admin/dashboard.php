@@ -473,7 +473,7 @@ require_once __DIR__ . '/../includes/header.php';
           <th class="py-4 px-3 text-center">Hubungi</th>
         </tr>
       </thead>
-      <tbody id="tableBody" class="divide-y divide-gray-200 text-blue-darker font-medium">
+      <tbody id="tableBodyFinalisasiServis" class="divide-y divide-gray-200 text-blue-darker font-medium">
         <?php foreach ($daftar_servis_selesai as $item): ?>
           <?php
           $urlDetail = $urlDetailDashboard((string) $item['nota']);
