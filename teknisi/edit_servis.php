@@ -180,7 +180,7 @@ if (
     // Tolak perubahan berdasarkan form yang sudah tidak sesuai saat request tiba.
     if (!hash_equals($snapshotForm, $_POST['snapshot_pemeriksaan'])) {
       $_SESSION['flash_servis'] = ['tipe' => 'error', 'pesan' => 'Data servis telah berubah. Data terbaru dimuat; periksa kembali pemeriksaan sebelum menyimpan.'];
-      header('Location: /teknisi/edit_servis.php?nota=' . urlencode($nota), true, 303);
+      header('Location: /teknisi/edit-servis?nota=' . urlencode($nota), true, 303);
       exit;
     }
     $nilaiCatatanFisik = normalisasiCekFisik($_POST['catatan_cek_fisik']);
@@ -270,7 +270,7 @@ if (
         if (!hash_equals(snapshotPemeriksaanTeknisi($dataTerkunci), $_POST['snapshot_pemeriksaan'])) {
           $pdo->rollBack();
           $_SESSION['flash_servis'] = ['tipe' => 'error', 'pesan' => 'Data servis telah berubah. Data terbaru dimuat; periksa kembali pemeriksaan sebelum menyimpan.'];
-          header('Location: /teknisi/edit_servis.php?nota=' . urlencode($nota), true, 303);
+          header('Location: /teknisi/edit-servis?nota=' . urlencode($nota), true, 303);
           exit;
         }
         if (!in_array($statusSebelumnya, ['Menunggu', 'Diterima', 'Menunggu Persetujuan', 'Dikerjakan'], true)) {
@@ -365,7 +365,7 @@ if (
         ];
 
         header(
-          'Location: /teknisi/edit_servis.php?nota=' . urlencode($nota)
+          'Location: /teknisi/edit-servis?nota=' . urlencode($nota)
         );
         exit;
       } catch (Throwable $e) {
@@ -481,7 +481,7 @@ require_once __DIR__ . '/../includes/header.php';
       <?= e($errorPage) ?>
     </p>
     <a
-      href="/teknisi/dashboard.php"
+      href="/teknisi/dashboard"
       class="inline-flex rounded-full border border-blue-darker px-7 py-3 text-sm font-semibold text-blue-darker">
       Kembali ke Dashboard
     </a>
@@ -978,7 +978,7 @@ require_once __DIR__ . '/../includes/header.php';
               </h3>
               <?php if ($bisaUbahSparepart): ?>
                 <a
-                  href="/sparepart/pakai.php?nota=<?= urlencode($nota) ?>"
+                  href="/sparepart/pakai?nota=<?= urlencode($nota) ?>"
                   class="inline-flex items-center justify-center rounded-xl border border-[#29365F] px-4 py-2.5 text-xs font-semibold text-blue-darker transition hover:bg-gray-50">
                   + Tambah Sparepart
                 </a>
@@ -1054,7 +1054,7 @@ require_once __DIR__ . '/../includes/header.php';
     <div class="mt-5 flex flex-wrap justify-end gap-3">
 
       <a
-        href="/teknisi/dashboard.php"
+        href="/teknisi/dashboard"
         class="inline-flex min-w-28 items-center justify-center rounded-full border border-[#29365F] bg-white-light px-8 py-3 text-sm font-semibold text-blue-darker transition hover:bg-gray-50">
         Kembali
       </a>
@@ -1134,7 +1134,7 @@ require_once __DIR__ . '/../includes/header.php';
 
     <form
       id="formHapusSparepart"
-      action="/sparepart/hapus_pakai.php"
+      action="/sparepart/hapus-pakai"
       method="POST">
       <input
         type="hidden"

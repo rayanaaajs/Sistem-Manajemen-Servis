@@ -321,7 +321,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
 
     $pdo->commit();
 
-    jsAlertRedirect('Antrean berhasil ditambahkan! Nomor Nota: ' . $no_nota, 'antrean.php');
+    jsAlertRedirect('Antrean berhasil ditambahkan! Nomor Nota: ' . $no_nota, '/admin/antrean');
   } catch (Throwable $e) {
     if ($pdo->inTransaction()) {
       $pdo->rollBack();
@@ -414,7 +414,7 @@ require_once __DIR__ . '/../includes/helpers.php';
 
 <!-- FORM 3 KOLOM -->
 <form
-  action="tambah_antrean.php"
+  action="/admin/tambah-antrean"
   method="POST"
   autocomplete="off"
   id="formTambahAntrean"
@@ -868,7 +868,7 @@ require_once __DIR__ . '/../includes/helpers.php';
 
     <div class="mt-10 pt-4 flex items-center justify-end gap-3.5">
       <a
-        href="antrean.php"
+        href="/admin/antrean"
         class="px-8 py-3 rounded-full border border-tosca-dark hover:bg-tosca-dark-hover text-tosca-dark hover:text-white-light text-sm font-semibold transition text-center cursor-pointer">
         Batal
       </a>
@@ -1077,7 +1077,7 @@ require_once __DIR__ . '/../includes/helpers.php';
           formData.append("no_hp", nomor);
           formData.append("alamat", alamat);
 
-          const response = await fetch("tambah_antrean.php", {
+          const response = await fetch("/admin/tambah-antrean", {
             method: "POST",
             body: formData
           });

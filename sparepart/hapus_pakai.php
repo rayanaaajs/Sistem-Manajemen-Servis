@@ -11,7 +11,7 @@ require_once __DIR__ . '/../includes/koneksi.php';
 
 // Hanya menerima request POST.
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: /teknisi/dashboard.php');
+    header('Location: /teknisi/dashboard');
     exit;
 }
 
@@ -46,7 +46,7 @@ function redirectEditServis(
     ];
 
     header(
-        'Location: /teknisi/edit_servis.php?nota=' .
+        'Location: /teknisi/edit-servis?nota=' .
             urlencode($nota)
     );
     exit;

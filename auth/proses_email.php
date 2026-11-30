@@ -51,7 +51,7 @@ if (!empty($email_tujuan)) {
             }
 
             $link_reset = htmlspecialchars(
-                $appUrl . '/auth/reset_password.php?token=' . rawurlencode($token_baru),
+                $appUrl . '/reset-password?token=' . rawurlencode($token_baru),
                 ENT_QUOTES,
                 'UTF-8'
             );
@@ -80,11 +80,11 @@ if (!empty($email_tujuan)) {
             $mail->send();
 
            if (isset($_POST['email'])) {
-                echo "<script>alert('Link reset telah dikirim ke email!'); window.location.href='lupa_password.php';</script>";
+                echo "<script>alert('Link reset telah dikirim ke email!'); window.location.href='/lupa-password';</script>";
             } else {
                 // Tangkap ID yang dititipkan dari tombol tadi
                 $id_kembali = $_GET['id'] ?? '';
-                echo "<script>alert('Link reset teknisi telah dikirim!'); window.location.href='../admin/edit_karyawan.php?id=" . $id_kembali . "';</script>";
+                echo "<script>alert('Link reset teknisi telah dikirim!'); window.location.href='/admin/edit-karyawan?id=" . $id_kembali . "';</script>";
             }
         } else {
             echo "<script>alert('Email tidak terdaftar di sistem!'); window.history.back();</script>";

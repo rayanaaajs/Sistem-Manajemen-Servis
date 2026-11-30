@@ -142,5 +142,4 @@ $_SERVER['SCRIPT_FILENAME'] = $file;
 $_SERVER['SCRIPT_NAME'] = '/' . $routes[$destination];
 $_SERVER['PHP_SELF'] = $_SERVER['SCRIPT_NAME'];
 unset($_SERVER['PATH_INFO'], $_SERVER['PATH_TRANSLATED']);
-chdir(dirname($file));
 require $file;

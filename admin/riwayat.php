@@ -238,8 +238,8 @@ $total_riwayat = count($daftar_riwayat);
             <td class="py-4 px-5 text-center">
               <?php
               $urlDetail = $isAdmin
-                ? 'detail_antrean.php'
-                : '../teknisi/detail_servis.php';
+                ? '/admin/detail-antrean'
+                : '/teknisi/detail-servis';
               $urlDetail .= '?nota=' . rawurlencode($item['nota'])
                 . '&from=riwayat';
               ?>

@@ -52,7 +52,7 @@ $terkunci = $sisa_detik > 0;
             <form
                 id="form-lacak"
                 method="POST"
-                action="<?= e($_SERVER['PHP_SELF']) ?>">
+                action="/lacak">
                 <div class="max-w-2xl mx-auto relative mb-4">
                     <div class="absolute inset-y-0 left-6 flex items-center pointer-events-none">
                         <svg class="w-5 h-5 text-blue-darker" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -151,7 +151,7 @@ $terkunci = $sisa_detik > 0;
     <?php else: ?>
         <!-- ================= HALAMAN 2: HASIL PENCARIAN ================= -->
 
-        <a href="lacak.php" class="inline-flex items-center gap-2 text-tosca font-bold text-sm hover:text-tosca-hover transition-opacity mb-6 w-fit mt-5">
+        <a href="/lacak" class="inline-flex items-center gap-2 text-tosca font-bold text-sm hover:text-tosca-hover transition-opacity mb-6 w-fit mt-5">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"></path>
             </svg>
