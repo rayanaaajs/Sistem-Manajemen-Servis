@@ -251,25 +251,16 @@ try {
             COUNT(*) FILTER (WHERE s.status_pengerjaan = 'Dikerjakan' AND s.tanggal_masuk >= ? AND s.tanggal_masuk < ?) AS dikerjakan,
             COUNT(*) FILTER (WHERE s.status_pengerjaan = 'Menunggu' AND s.tanggal_masuk >= ? AND s.tanggal_masuk < ?) AS menunggu,
             COUNT(*) FILTER (WHERE s.status_pengerjaan = 'Selesai' AND s.tanggal_masuk >= ? AND s.tanggal_masuk < ?) AS selesai_dari_masuk,
-            COALESCE(SUM(d.jumlah_sparepart) FILTER (WHERE s.tanggal_masuk >= ? AND s.tanggal_masuk < ?), 0) AS jumlah_sparepart,
-            COALESCE(SUM(CASE WHEN v.status_pembayaran = 'Lunas'
+            COALESCE(SUM(s.jumlah_sparepart) FILTER (WHERE s.tanggal_masuk >= ? AND s.tanggal_masuk < ?), 0) AS jumlah_sparepart,
+            COALESCE(SUM(CASE WHEN s.status_pembayaran = 'Lunas'
                                AND s.tanggal_masuk >= ? AND s.tanggal_masuk < ?
-                              THEN COALESCE(s.biaya_jasa, 0)
-                                   + COALESCE(s.biaya_urgent, 0)
-                                   + COALESCE(d.total_sparepart, 0)
+                              THEN s.total_biaya
                               ELSE 0 END), 0) AS omzet,
-            COALESCE(SUM(CASE WHEN v.status_pembayaran = 'Lunas'
+            COALESCE(SUM(CASE WHEN s.status_pembayaran = 'Lunas'
                                AND s.tanggal_masuk >= ? AND s.tanggal_masuk < ?
-                              THEN COALESCE(s.biaya_jasa, 0)
-                                   + COALESCE(s.biaya_urgent, 0)
-                                   + COALESCE(d.total_sparepart, 0)
+                              THEN s.total_biaya
                               ELSE 0 END), 0) AS omzet_lalu
-        FROM public.servis AS s
-        LEFT JOIN public.validasi AS v ON v.no_nota = s.no_nota
-        LEFT JOIN (
-            SELECT no_nota, SUM(subtotal_harga) AS total_sparepart, SUM(jumlah_dipakai) AS jumlah_sparepart
-            FROM public.detail_servis GROUP BY no_nota
-        ) AS d ON d.no_nota = s.no_nota
+        FROM public.vw_ringkasan_servis AS s
     SQL);
     $stmt->execute([
         $awal,
@@ -360,20 +351,25 @@ try {
     // Seluruh data dalam interval tetap dijumlahkan oleh SQL, bukan dibuang.
     $langkah = max(1, (int) ceil($jumlahHari / 7));
     $stmt = $pdo->prepare(<<<'SQL'
-        SELECT FLOOR((hari - CAST(? AS date))::numeric / CAST(? AS integer))::int AS grup,
-               SUM(masuk) AS masuk, SUM(selesai) AS selesai
-        FROM (
+        WITH servis_masuk AS (
             SELECT tanggal_masuk::date AS hari, 1 AS masuk, 0 AS selesai
             FROM public.servis WHERE tanggal_masuk >= ? AND tanggal_masuk < ?
-            UNION ALL
+        ), servis_selesai AS (
             SELECT MIN(waktu_update)::date AS hari, 0 AS masuk, 1 AS selesai
             FROM public.tracking_servis
             WHERE status_pengerjaan = 'Selesai' AND waktu_update >= ? AND waktu_update < ?
             GROUP BY no_nota
-        ) AS sumber
+        ), gabungan AS (
+            SELECT hari, masuk, selesai FROM servis_masuk
+            UNION ALL
+            SELECT hari, masuk, selesai FROM servis_selesai
+        )
+        SELECT FLOOR((hari - CAST(? AS date))::numeric / CAST(? AS integer))::int AS grup,
+               SUM(masuk) AS masuk, SUM(selesai) AS selesai
+        FROM gabungan
         GROUP BY grup ORDER BY grup
     SQL);
-    $stmt->execute([$awalRentang->format('Y-m-d'), $langkah, $awal, $akhir, $awal, $akhir]);
+    $stmt->execute([$awal, $akhir, $awal, $akhir, $awalRentang->format('Y-m-d'), $langkah]);
     $grupGrafik = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $grupGrafik[(int) $row['grup']] = $row;
@@ -400,15 +396,25 @@ try {
 
     // Semua teknisi (termasuk yang belum ditugaskan) tampil berdasarkan database.
     $stmt = $pdo->prepare(<<<'SQL'
+        WITH beban_tinggi AS (
+            SELECT id_karyawan
+            FROM public.servis
+            WHERE status_pengerjaan IN ('Menunggu', 'Diterima', 'Menunggu Persetujuan', 'Dikerjakan')
+              AND id_karyawan IS NOT NULL
+            GROUP BY id_karyawan
+            HAVING COUNT(*) > 5
+        )
         SELECT k.nama_karyawan AS nama,
                COUNT(s.no_nota) FILTER (WHERE s.tanggal_masuk >= ? AND s.tanggal_masuk < ?) AS semua,
                COUNT(s.no_nota) FILTER (
                    WHERE s.status_pengerjaan IN ('Menunggu', 'Diterima', 'Menunggu Persetujuan', 'Dikerjakan')
-               ) AS aktif
+               ) AS aktif,
+               CASE WHEN bt.id_karyawan IS NOT NULL THEN 1 ELSE 0 END AS beban_tinggi
         FROM public.karyawan AS k
         LEFT JOIN public.servis AS s ON s.id_karyawan = k.id_karyawan
+        LEFT JOIN beban_tinggi AS bt ON bt.id_karyawan = k.id_karyawan
         WHERE k.peran = 'Teknisi'
-        GROUP BY k.id_karyawan, k.nama_karyawan
+        GROUP BY k.id_karyawan, k.nama_karyawan, bt.id_karyawan
         ORDER BY aktif DESC, k.nama_karyawan ASC
     SQL);
     $stmt->execute([$awal, $akhir]);
@@ -419,7 +425,7 @@ try {
         $beban_teknisi[] = [
             'nama' => $nama,
             'unit' => $aktif,
-            'warna' => $aktif > 5 ? 'bg-orange' : 'bg-tosca',
+            'warna' => (int) $row['beban_tinggi'] === 1 ? 'bg-orange' : 'bg-tosca',
         ];
         $pekerjaan_teknisi[$nama] = (int) $row['semua'];
         $max_beban_teknisi = max($max_beban_teknisi, $aktif);
@@ -440,11 +446,11 @@ try {
 
     // Jumlah record dihitung untuk seluruh servis selesai, bukan hanya satu halaman.
     // Query pencarian menggunakan parameter terikat untuk mencegah SQL injection.
-    $kondisiSelesai = " WHERE " . sipSqlTerminal() . " AND NOT " . sipSqlTutup();
+    $kondisiSelesai = " WHERE s.kategori_transaksi = 'Finalisasi' AND s.pelanggan_ada";
     $parameterCari = [];
 
     if ($selesai_cari !== '') {
-        $kondisiSelesai .= " AND (p.nama_pelanggan ILIKE :nama_cari OR s.no_nota ILIKE :nota_cari OR s.status_pengerjaan ILIKE :status_cari OR COALESCE(v.status_pengambilan, 'Belum Diambil') ILIKE :ambil_cari OR (CASE WHEN COALESCE(v.status_pembayaran, '') = 'Lunas' THEN 'Lunas' WHEN " . sipSqlBebasTagihan() . " THEN 'Tanpa Tagihan' ELSE 'Belum Lunas' END) ILIKE :bayar_cari)";
+        $kondisiSelesai .= " AND (s.nama_pelanggan ILIKE :nama_cari OR s.no_nota ILIKE :nota_cari OR s.status_pengerjaan ILIKE :status_cari OR s.status_pengambilan ILIKE :ambil_cari OR s.label_pembayaran ILIKE :bayar_cari)";
         $parameterCari = [
             'nama_cari' => '%' . $selesai_cari . '%',
             'nota_cari' => '%' . $selesai_cari . '%',
@@ -455,10 +461,7 @@ try {
     }
 
     $stmt = $pdo->prepare(
-        'SELECT COUNT(*) FROM public.servis AS s '
-            . 'JOIN public.pelanggan AS p ON p.id_pelanggan = s.id_pelanggan '
-            . 'LEFT JOIN public.validasi AS v ON v.no_nota = s.no_nota'
-            . $kondisiSelesai
+        'SELECT COUNT(*) FROM public.vw_ringkasan_servis AS s' . $kondisiSelesai
     );
     $stmt->execute($parameterCari);
     $selesai_total = (int) $stmt->fetchColumn();
@@ -470,18 +473,15 @@ try {
 
     $stmt = $pdo->prepare(<<<SQL
         SELECT s.no_nota AS nota,
-               p.nama_pelanggan AS pelanggan,
-               p.no_hp AS whatsapp,
+               s.nama_pelanggan AS pelanggan,
+               s.no_hp AS whatsapp,
                CONCAT_WS(' ', s.jenis_barang, s.merek_dan_spesifikasi) AS perangkat,
-               COALESCE(k.nama_karyawan, 'Belum ditugaskan') AS teknisi,
+               COALESCE(s.nama_karyawan, 'Belum ditugaskan') AS teknisi,
                s.status_pengerjaan AS status,
                s.jenis_layanan AS layanan,
-               CASE WHEN COALESCE(v.status_pembayaran, '') = 'Lunas' THEN 'Lunas' WHEN (s.status_pengerjaan = 'Dibatalkan' AND COALESCE(s.biaya_jasa,0)+COALESCE(s.biaya_urgent,0)+COALESCE((SELECT SUM(ds.subtotal_harga) FROM detail_servis ds WHERE ds.no_nota=s.no_nota),0)=0) THEN 'Tanpa Tagihan' ELSE 'Belum Lunas' END AS status_pembayaran,
-               COALESCE(v.status_pengambilan, 'Belum Diambil') AS status_pengambilan
-        FROM public.servis AS s
-        JOIN public.pelanggan AS p ON p.id_pelanggan = s.id_pelanggan
-        LEFT JOIN public.karyawan AS k ON k.id_karyawan = s.id_karyawan
-        LEFT JOIN public.validasi AS v ON v.no_nota = s.no_nota
+               s.label_pembayaran AS status_pembayaran,
+               s.status_pengambilan
+        FROM public.vw_ringkasan_servis AS s
         {$kondisiSelesai}
         ORDER BY s.tanggal_masuk DESC, s.no_nota DESC
         LIMIT :batas OFFSET :offset

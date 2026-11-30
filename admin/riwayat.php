@@ -78,30 +78,16 @@ $daftar_riwayat = [];
 try {
 
   $sql = "
-    SELECT
-        s.no_nota,
-        s.jenis_barang,
-        s.merek_dan_spesifikasi,
-        s.tanggal_masuk,
-        s.estimasi_pengambilan,
-        s.status_pengerjaan,
-        s.jenis_layanan,
-        p.nama_pelanggan,
-        k.nama_karyawan,
-        COALESCE(v.status_pembayaran, 'Belum Dibayar') AS status_pembayaran,
-        COALESCE(v.status_pengambilan, 'Belum Diambil') AS status_pengambilan
-    FROM servis s
-    LEFT JOIN pelanggan p
-        ON s.id_pelanggan = p.id_pelanggan
-    LEFT JOIN karyawan k
-        ON s.id_karyawan = k.id_karyawan
-    LEFT JOIN validasi v
-        ON s.no_nota = v.no_nota
+    SELECT s.no_nota, s.jenis_barang, s.merek_dan_spesifikasi,
+           s.tanggal_masuk, s.estimasi_pengambilan, s.status_pengerjaan,
+           s.jenis_layanan, s.nama_pelanggan, s.nama_karyawan,
+           s.status_pembayaran, s.status_pengambilan
+    FROM public.vw_ringkasan_servis s
 ";
 
   if ($isAdmin) {
     // Riwayat admin berdasarkan penyelesaian transaksi servis.
-    $sql .= " WHERE " . sipSqlTutup();
+    $sql .= " WHERE s.kategori_transaksi = 'Riwayat'";
   } else {
     // Riwayat teknisi berdasarkan status akhir pengerjaan.
     $sql .= "
@@ -436,7 +422,6 @@ $total_riwayat = count($daftar_riwayat);
 
     renderTable();
   });
-
 </script>
 
 <?php
