@@ -13,7 +13,7 @@ $idSparepart = is_scalar($idRaw)
 
 if ($idSparepart === false) {
   $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'ID sparepart tidak valid.'];
-  header('Location: index.php');
+  header('Location: /sparepart/daftar');
   exit;
 }
 
@@ -30,33 +30,19 @@ try {
 
   if (!$row) {
     $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'Sparepart tidak ditemukan.'];
-    header('Location: index.php');
+    header('Location: /sparepart/daftar');
     exit;
   }
 } catch (PDOException $e) {
   error_log('sparepart/detail.php: ' . $e->getMessage());
   $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'Gagal mengambil detail sparepart.'];
-  header('Location: index.php');
+  header('Location: /sparepart/daftar');
   exit;
 }
 
 $batasMenipis = defined('BATAS_MENIPIS') ? max(0, (int) BATAS_MENIPIS) : 5;
 $stok = (int) $row['stok_tersedia'];
 $status_sparepart = $stok <= 0 ? 'Habis' : ($stok <= $batasMenipis ? 'Menipis' : 'Aman');
-
-function getBadgeSparepartClass($status)
-{
-  switch ($status) {
-    case 'Aman':
-      return 'bg-success-light text-success-dark';
-    case 'Menipis':
-      return 'bg-warning-light text-warning-dark';
-    case 'Habis':
-      return 'bg-danger-light text-danger-dark';
-    default:
-      return 'bg-white-hover text-white-darker';
-  }
-}
 
 $sparepart = [
   'nama' => (string) $row['nama_sparepart'],
@@ -121,7 +107,7 @@ require_once __DIR__ . '/../includes/header.php';
 
     <!-- Tombol Aksi Bawah: Batal / Kembali Sesuai Desain Figma -->
     <div class="mt-12 pt-6 flex items-center justify-end gap-3.5">
-      <a href="index.php"
+      <a href="/sparepart/daftar"
         class="px-8 py-2.5 rounded-full border border-tosca-dark text-tosca-dark hover:bg-tosca-dark-hover hover:text-white-light text-sm font-semibold transition text-center cursor-pointer">
         Batal
       </a>

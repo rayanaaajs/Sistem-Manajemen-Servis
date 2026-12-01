@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/koneksi.php';
+require_once __DIR__ . '/../includes/antrean_rules.php';
 
 if (strtolower((string) ($_SESSION['role'] ?? '')) !== 'admin') {
     http_response_code(403);
@@ -14,7 +15,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 $dariRiwayat = ($_POST['from'] ?? '') === 'riwayat';
-$urlKembali = $dariRiwayat ? 'riwayat.php' : 'antrean.php';
+$urlKembali = $dariRiwayat ? '/admin/riwayat' : '/admin/antrean';
 $jenisData = $dariRiwayat ? 'riwayat' : 'antrean';
 $namaToken = $dariRiwayat ? 'csrf_hapus_riwayat' : 'csrf_hapus_antrean';
 $token = $_POST[$namaToken] ?? '';
@@ -38,7 +39,21 @@ if ($no_nota === '' || strlen($no_nota) > 10) {
 }
 
 try {
+    if ($dariRiwayat) $kembaliDenganPesan('Riwayat transaksi tidak boleh dihapus.');
     $pdo->beginTransaction();
+    sipLock($pdo);
+    $lock = $pdo->prepare('SELECT * FROM servis WHERE no_nota=:nota FOR UPDATE');
+    $lock->execute(['nota'=>$no_nota]);
+    $row = $lock->fetch(PDO::FETCH_ASSOC);
+    if (!$row) throw new DomainException('Data nota tidak ditemukan.');
+    $cek = $pdo->prepare('SELECT status_pembayaran, status_pengambilan FROM validasi WHERE no_nota=:nota FOR UPDATE');
+    $cek->execute(['nota'=>$no_nota]);
+    $row += $cek->fetch(PDO::FETCH_ASSOC) ?: [];
+    $cek = $pdo->prepare('SELECT COUNT(*) FROM detail_servis WHERE no_nota=:nota');
+    $cek->execute(['nota'=>$no_nota]); $row['jumlah_detail']=$cek->fetchColumn();
+    $cek = $pdo->prepare('SELECT COUNT(*) FROM tracking_servis WHERE no_nota=:nota');
+    $cek->execute(['nota'=>$no_nota]); $row['jumlah_tracking']=$cek->fetchColumn();
+    if (!sipBolehHapus($row)) throw new DomainException('Hanya antrean baru yang belum memiliki pemakaian sparepart atau transaksi yang boleh dihapus.');
 
     // Hapus data relasi terlebih dahulu agar tidak terblokir Foreign Key
     $stmtTracking = $pdo->prepare("DELETE FROM tracking_servis WHERE no_nota = :nota");
@@ -62,10 +77,10 @@ try {
     $pdo->commit();
 
     $kembaliDenganPesan("Data {$jenisData} nota {$no_nota} berhasil dihapus permanen!");
-} catch (PDOException $e) {
+} catch (Throwable $e) {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
     error_log('hapus_antrean.php: ' . $e->getMessage());
-    $kembaliDenganPesan("Gagal menghapus {$jenisData}.");
+    $kembaliDenganPesan($e instanceof DomainException ? $e->getMessage() : "Gagal menghapus {$jenisData}.");
 }

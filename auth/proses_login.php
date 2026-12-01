@@ -19,12 +19,12 @@ const HASH_PALSU = '$2y$10$.vGA1O9wmRjrwAVXD98HNOgsNpDczlqm3Jq7KnEd1rVAGv3Fykk1a
 function kembali_ke_login(string $pesan): void
 {
     $_SESSION['auth_error'] = $pesan;
-    header('Location: login.php');
+    header('Location: /login');
     exit;
 }
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: login.php');
+    header('Location: /login');
     exit;
 }
 
@@ -60,7 +60,7 @@ try {
 
     // 4) Ambil user (prepared statement -> kebal SQL injection)
     $stmt = $pdo->prepare('
-        SELECT id_karyawan, nama_karyawan, password, peran
+        SELECT id_karyawan, nama_karyawan, password, peran, status
         FROM karyawan
         WHERE username = :u
         LIMIT 1
@@ -72,8 +72,9 @@ try {
     $hash = $user['password'] ?? HASH_PALSU;
     $role = $user ? strtolower((string) $user['peran']) : '';
     $ok   = password_verify($password, $hash)
-            && $user
-            && in_array($role, ['admin', 'teknisi'], true);
+        && $user
+        && in_array($role, ['admin', 'teknisi'], true)
+        && strtolower(trim((string)($user['status'] ?? 'Aktif'))) === 'aktif';
 
     if (!$ok) {
         // Catat percobaan gagal + pesan umum (jangan bedakan "user tidak ada" vs "password salah")
@@ -105,9 +106,8 @@ try {
     unset($_SESSION['auth_error'], $_SESSION['auth_success']);
 
     // Tujuan redirect hardcode (bukan dari input user -> aman dari open redirect)
-    header('Location: ' . ($role === 'admin' ? '../admin/dashboard.php' : '../teknisi/dashboard.php'));
+    header('Location: ' . ($role === 'admin' ? '/admin/dashboard' : '/teknisi/dashboard'));
     exit;
-
 } catch (PDOException $e) {
     error_log('proses_login: ' . $e->getMessage());   // detail cuma di log server
     kembali_ke_login('Terjadi kesalahan pada server. Silakan coba lagi.');

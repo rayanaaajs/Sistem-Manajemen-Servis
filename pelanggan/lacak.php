@@ -4,10 +4,11 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+// Jangan cache halaman yang memuat hasil verifikasi atau status penguncian.
+header('Cache-Control: no-store');
+
 // Muat helper secara eksplisit sebelum view digunakan.
-// header_pelanggan.php tetap menjadi sumber koneksi PDO dan layout header.
 require_once __DIR__ . '/../includes/helpers.php';
-require_once __DIR__ . '/../includes/header_pelanggan.php';
 require_once __DIR__ . '/../includes/koneksi.php';
 
 define('SIPASTI_LACAK_VIEW', true);
@@ -17,18 +18,30 @@ $riwayat_list = [];
 $pesan_error = '';
 $nota_input = '';
 
+// Hasil percobaan gagal ditampilkan sekali setelah redirect (hindari POST ulang saat refresh).
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    $flashLacak = $_SESSION['flash_lacak'] ?? [];
+    unset($_SESSION['flash_lacak']);
+    $pesan_error = (string) ($flashLacak['pesan'] ?? '');
+    $nota_input = (string) ($flashLacak['nota'] ?? '');
+}
+
 $maks_percobaan = 5;
 $durasi_kunci = 300; // 5 menit
+$waktu_kunci = (int) ($_SESSION['lacak_kunci'] ?? 0);
+
+// Masa kunci berakhir: berlaku juga saat halaman dibuka ulang (GET).
+if ($waktu_kunci > 0 && $waktu_kunci <= time()) {
+    unset($_SESSION['lacak_kunci'], $_SESSION['lacak_gagal']);
+    $waktu_kunci = 0;
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $nota_input = strtoupper(trim((string) ($_POST['nota'] ?? '')));
     $pin_input = trim((string) ($_POST['pin_verifikasi'] ?? ''));
 
-    $waktu_kunci = (int) ($_SESSION['lacak_kunci'] ?? 0);
-
     if ($waktu_kunci > time()) {
-        $menit = (int) ceil(($waktu_kunci - time()) / 60);
-        $pesan_error = "Terlalu banyak percobaan. Coba lagi dalam {$menit} menit.";
+        $pesan_error = 'Terlalu banyak percobaan.';
     } else {
         unset($_SESSION['lacak_kunci']);
 
@@ -104,7 +117,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($jumlah_gagal >= $maks_percobaan) {
                     $_SESSION['lacak_gagal'] = 0;
                     $_SESSION['lacak_kunci'] = time() + $durasi_kunci;
-                    $pesan_error = 'Terlalu banyak percobaan. Coba lagi dalam 5 menit.';
+                    $pesan_error = 'Terlalu banyak percobaan.';
                 } else {
                     $_SESSION['lacak_gagal'] = $jumlah_gagal;
                     $pesan_error = 'Nomor nota atau PIN tidak sesuai.';
@@ -118,5 +131,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$data_servis && $pesan_error !== '') {
+    $_SESSION['flash_lacak'] = ['pesan' => $pesan_error, 'nota' => $nota_input];
+    header('Location: /lacak', true, 303);
+    exit;
+}
+
+// Status percobaan berasal dari sesi server, bukan penyimpanan browser.
+$sisa_detik = max(0, (int) ($_SESSION['lacak_kunci'] ?? 0) - time());
+if ($sisa_detik === 0 && $pesan_error === 'Terlalu banyak percobaan.') {
+    $pesan_error = '';
+}
+$sisa_percobaan = $sisa_detik > 0 ? 0 : max(0, $maks_percobaan - (int) ($_SESSION['lacak_gagal'] ?? 0));
+
 // Semua markup halaman berada di file view.
+require_once __DIR__ . '/../includes/header_pelanggan.php';
 require __DIR__ . '/lacak_view.php';

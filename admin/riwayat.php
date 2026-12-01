@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/koneksi.php';
+require_once __DIR__ . '/../includes/antrean_rules.php';
 require_once __DIR__ . '/../includes/helpers.php';
 
 $role = strtolower((string) ($_SESSION['role'] ?? ''));
@@ -13,9 +14,6 @@ if (!in_array($role, ['admin', 'teknisi'], true) || $idKaryawan <= 0) {
 
 $isAdmin = $role === 'admin';
 
-if ($isAdmin && empty($_SESSION['csrf_hapus_riwayat'])) {
-  $_SESSION['csrf_hapus_riwayat'] = bin2hex(random_bytes(32));
-}
 
 $page_title = 'Riwayat Servis';
 $active_menu = 'riwayat';
@@ -80,42 +78,16 @@ $daftar_riwayat = [];
 try {
 
   $sql = "
-    SELECT
-        s.no_nota,
-        s.jenis_barang,
-        s.merek_dan_spesifikasi,
-        s.tanggal_masuk,
-        s.estimasi_pengambilan,
-        s.status_pengerjaan,
-        s.jenis_layanan,
-        p.nama_pelanggan,
-        k.nama_karyawan,
-        COALESCE(v.status_pembayaran, 'Belum Dibayar') AS status_pembayaran,
-        COALESCE(v.status_pengambilan, 'Belum Diambil') AS status_pengambilan
-    FROM servis s
-    LEFT JOIN pelanggan p
-        ON s.id_pelanggan = p.id_pelanggan
-    LEFT JOIN karyawan k
-        ON s.id_karyawan = k.id_karyawan
-    LEFT JOIN validasi v
-        ON s.no_nota = v.no_nota
+    SELECT s.no_nota, s.jenis_barang, s.merek_dan_spesifikasi,
+           s.tanggal_masuk, s.estimasi_pengambilan, s.status_pengerjaan,
+           s.jenis_layanan, s.nama_pelanggan, s.nama_karyawan,
+           s.status_pembayaran, s.status_pengambilan
+    FROM public.vw_ringkasan_servis s
 ";
 
   if ($isAdmin) {
     // Riwayat admin berdasarkan penyelesaian transaksi servis.
-    $sql .= "
-        WHERE (
-            (
-                s.status_pengerjaan = 'Selesai'
-                AND v.status_pembayaran = 'Lunas'
-                AND v.status_pengambilan = 'Sudah Diambil'
-            )
-            OR (
-                s.status_pengerjaan = 'Dibatalkan'
-                AND v.status_pengambilan = 'Sudah Diambil'
-            )
-        )
-    ";
+    $sql .= " WHERE s.kategori_transaksi = 'Riwayat'";
   } else {
     // Riwayat teknisi berdasarkan status akhir pengerjaan.
     $sql .= "
@@ -266,8 +238,8 @@ $total_riwayat = count($daftar_riwayat);
             <td class="py-4 px-5 text-center">
               <?php
               $urlDetail = $isAdmin
-                ? 'detail_antrean.php'
-                : '../teknisi/detail_servis.php';
+                ? '/admin/detail-antrean'
+                : '/teknisi/detail-servis';
               $urlDetail .= '?nota=' . rawurlencode($item['nota'])
                 . '&from=riwayat';
               ?>
@@ -276,15 +248,6 @@ $total_riwayat = count($daftar_riwayat);
                   class="px-3.5 py-2 rounded-full bg-tosca-dark hover:bg-tosca-dark-hover text-white-light text-xs font-semibold transition">
                   Detail
                 </a>
-                <?php if ($isAdmin): ?>
-                  <button
-                    type="button"
-                    data-nota="<?= e($item['nota']) ?>"
-                    onclick="bukaModalHapusRiwayat(this.dataset.nota)"
-                    class="px-3.5 py-2 rounded-full border border-danger text-danger hover:bg-danger hover:text-white-light text-xs font-semibold transition cursor-pointer">
-                    Hapus
-                  </button>
-                <?php endif; ?>
               </div>
             </td>
 
@@ -307,38 +270,6 @@ $total_riwayat = count($daftar_riwayat);
     <div id="paginationRiwayatButtons" class="flex items-center gap-1.5 flex-wrap"></div>
   </div>
 </div>
-
-<!-- ==============================================================================
-           MODAL POP-UP KONFIRMASI HAPUS RIWAYAT
-           ============================================================================== -->
-<?php if ($isAdmin): ?>
-  <div id="modalHapusRiwayat" onclick="if(event.target === this) tutupModalHapusRiwayat()" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 99999; background-color: rgba(0, 0, 0, 0.4); backdrop-filter: blur(4px); align-items: center; justify-content: center; padding: 1rem;">
-    <div class="bg-white-light w-full max-w-sm rounded-3xl p-6 text-center shadow-2xl border border-gray-200">
-      <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-danger-light mb-5">
-        <svg class="h-8 w-8 text-danger" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-        </svg>
-      </div>
-
-      <h3 class="mb-2 text-xl font-bold text-blue-darker">Hapus Riwayat?</h3>
-      <p class="mb-7 text-sm text-white-dark-hover leading-relaxed">
-        Data riwayat nota <span id="textNotaHapusRiwayat" class="font-bold text-blue-darker"></span> akan dihapus permanen. Tindakan ini tidak bisa dibatalkan.
-      </p>
-      <form method="POST" action="hapus_antrean.php" class="flex items-center justify-center gap-3">
-        <input type="hidden" name="nota" id="inputNotaHapusRiwayat">
-        <input type="hidden" name="from" value="riwayat">
-        <input type="hidden" name="csrf_hapus_riwayat" value="<?= e($_SESSION['csrf_hapus_riwayat']) ?>">
-
-        <button type="button" onclick="tutupModalHapusRiwayat()" class="w-full rounded-full border border-gray-300 py-3 text-sm font-semibold text-blue-darker hover:bg-gray-50 transition cursor-pointer">
-          Batal
-        </button>
-        <button type="submit" class="w-full rounded-full bg-danger py-3 text-sm font-semibold text-white-light hover:bg-danger-dark transition cursor-pointer">
-          Ya, Hapus
-        </button>
-      </form>
-    </div>
-  </div>
-<?php endif; ?>
 
 <!-- JAVASCRIPT: Filter, Live Search, Pagination (8 Baris/Halaman) & Modal -->
 <script>
@@ -491,16 +422,6 @@ $total_riwayat = count($daftar_riwayat);
 
     renderTable();
   });
-
-  function bukaModalHapusRiwayat(nota) {
-    document.getElementById('textNotaHapusRiwayat').textContent = nota;
-    document.getElementById('inputNotaHapusRiwayat').value = nota;
-    document.getElementById('modalHapusRiwayat').style.display = 'flex';
-  }
-
-  function tutupModalHapusRiwayat() {
-    document.getElementById('modalHapusRiwayat').style.display = 'none';
-  }
 </script>
 
 <?php
