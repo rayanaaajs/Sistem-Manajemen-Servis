@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🛠️ SIPASTI
+# 🖥️ SIPASTI
 
 ### Sistem Informasi PASTI: Pusat Manajemen Antrian Servis dan Teknologi Informasi
 
@@ -214,4 +214,4 @@ Buka `http://localhost:8000`, halaman depan langsung menampilkan menu **Lacak Se
 
 ## 👤 Penulis
 
-Dibuat oleh **[Nama Kamu]** sebagai proyek mata kuliah Manajemen Proyek (PBL).
+Dibuat oleh **Rayana, Varell, Rafael** sebagai project base learning (PBL).
