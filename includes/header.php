@@ -132,7 +132,7 @@ $search_placeholder = $search_placeholder ?? 'Cari nomor nota';
                         <rect x="3" y="3" width="18" height="18" rx="2" />
                         <path d="M3 9h18M9 9v12" />
                     </svg>
-                    Konten Website
+                    Konten Web
                 </a>
             <?php endif; ?>
         </nav>
