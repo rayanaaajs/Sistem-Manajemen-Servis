@@ -144,6 +144,50 @@ if ($sisa_detik === 0 && $pesan_error === 'Terlalu banyak percobaan.') {
 }
 $sisa_percobaan = $sisa_detik > 0 ? 0 : max(0, $maks_percobaan - (int) ($_SESSION['lacak_gagal'] ?? 0));
 
+// ======================================================
+// AMBIL KONTEN WEBSITE DARI DATABASE
+// ======================================================
+
+require_once __DIR__ . '/../includes/konten_icons.php';
+
+$konten_informasi = [];
+$konten_langkah = [];
+$konten_error = false;
+
+// Konten hanya diperlukan pada halaman utama pencarian.
+if (!$data_servis) {
+    try {
+        $stmtKonten = $pdo->query("
+            SELECT
+                kategori,
+                judul,
+                deskripsi,
+                icon
+            FROM public.konten_website
+            WHERE is_active = TRUE
+            ORDER BY kategori, urutan, id_konten
+        ");
+
+        foreach (
+            $stmtKonten->fetchAll(PDO::FETCH_ASSOC) as $card
+        ) {
+            if ($card['kategori'] === 'informasi') {
+                $konten_informasi[] = $card;
+
+            } elseif ($card['kategori'] === 'cara_kerja') {
+                $konten_langkah[] = $card;
+            }
+        }
+
+    } catch (PDOException $e) {
+        error_log(
+            'konten_website publik: ' . $e->getMessage()
+        );
+
+        $konten_error = true;
+    }
+}
+
 // Semua markup halaman berada di file view.
 require_once __DIR__ . '/../includes/header_pelanggan.php';
 require __DIR__ . '/lacak_view.php';

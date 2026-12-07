@@ -70,82 +70,134 @@ $terkunci = $sisa_detik > 0;
             </form>
             <p class="text-[12px] text-white-dark-hover font-normal">Nomor nota ada di bagian kanan atas nota kertas.</p>
         </div>
-        <!-- Info Tempat Servis -->
-        <div class="mt-22">
-            <h2 class="text-[20px] font-bold text-blue-darker mb-6">Info Tempat Servis</h2>
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                <!-- Card Alamat -->
-                <div class="bg-white-light rounded-3xl p-6  border border-tosca-light-active hover:-translate-y-1 transition-transform">
-                    <div class="w-12 h-12 rounded-full bg-tosca flex items-center justify-center text-white mb-5">
-                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path>
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path>
-                        </svg>
-                    </div>
-                    <h3 class="font-semibold text-blue-darker text-[14px] mb-1.5">Alamat</h3>
-                    <p class="text-xs text-gray-500 leading-relaxed font-normal">Jl. Kertanegara No. 103,<br>Ruko Singhasari Utama Kav. 7,<br>Singosari</p>
-                </div>
-                <!-- Card Hubungi Kami -->
-                <div class="bg-white-light rounded-3xl p-6 border border-transparent hover:border-tosca/40 hover:-translate-y-1 transition-transform">
-                    <div class="w-12 h-12 rounded-full bg-tosca flex items-center justify-center text-white mb-5">
-                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"></path>
-                        </svg>
-                    </div>
-                    <h3 class="font-semibold text-blue-darker text-[14px] mb-1.5">Hubungi Kami</h3>
-                    <p class="text-xs text-gray-500 font-normal leading-relaxed">0822-9053-8991</p>
-                </div>
-                <!-- Card Jam Buka -->
-                <div class="bg-white-light rounded-3xl p-6 border border-transparent hover:border-tosca/40 hover:-translate-y-1 transition-transform">
-                    <div class="w-12 h-12 rounded-full bg-tosca flex items-center justify-center text-white mb-5">
-                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                        </svg>
-                    </div>
-                    <h3 class="font-semibold text-blue-darker text-[14px] mb-1.5">Jam Buka</h3>
-                    <p class="text-xs text-gray-500 leading-relaxed font-normal">Senin - Sabtu<br>09.00 - 17.00</p>
+        <!-- ====================================================== -->
+        <!-- INFO TEMPAT SERVIS DINAMIS                             -->
+        <!-- ====================================================== -->
+
+        <?php if ($konten_error ?? false): ?>
+
+            <p class="mt-16 text-center text-sm text-gray-500">
+                Informasi tempat servis sementara tidak tersedia.
+            </p>
+
+        <?php endif; ?>
+
+        <?php if (!empty($konten_informasi)): ?>
+
+            <div class="mt-22">
+
+                <h2 class="text-[20px] font-bold text-blue-darker mb-6">
+                    Info Tempat Servis
+                </h2>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+
+                    <?php foreach ($konten_informasi as $index => $card): ?>
+
+                        <div class="bg-white-light rounded-3xl p-6 border
+                    <?= $index === 0
+                            ? 'border-tosca-light-active'
+                            : 'border-transparent hover:border-tosca/40' ?>
+                    hover:-translate-y-1 transition-transform">
+
+                            <!-- ICON -->
+                            <div class="w-12 h-12 rounded-full bg-tosca
+                        flex items-center justify-center
+                        text-white mb-5">
+
+                                <?= kontenIcon($card['icon']) ?>
+
+                            </div>
+
+                            <!-- JUDUL -->
+                            <h3
+                                class="font-semibold text-blue-darker
+                            text-[14px] mb-1.5"
+                                style="overflow-wrap: anywhere">
+
+                                <?= e($card['judul']) ?>
+
+                            </h3>
+
+                            <!-- DESKRIPSI -->
+                            <p
+                                class="text-xs text-gray-500
+                            leading-relaxed font-normal"
+                                style="overflow-wrap: anywhere">
+
+                                <?= nl2br(e($card['deskripsi'])) ?>
+
+                            </p>
+
+                        </div>
+
+                    <?php endforeach; ?>
+
                 </div>
 
-                <!-- Card Layanan -->
-                <div class="bg-white-light rounded-3xl p-6 border border-transparent hover:border-tosca/40 hover:-translate-y-1 transition-transform">
-                    <div class="w-12 h-12 rounded-full bg-tosca flex items-center justify-center text-white mb-5">
-                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path>
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
-                        </svg>
-                    </div>
-                    <h3 class="font-semibold text-blue-darker text-[14px] mb-1.5">Layanan</h3>
-                    <p class="text-xs text-gray-500 leading-relaxed font-normal">Laptop, komputer, printer,<br>dan perangkat lainnya.</p>
-                </div>
             </div>
-        </div>
-        <!-- Cara Kerja -->
-        <div class="mt-16 mb-10">
-            <h2 class="text-[20px] font-bold text-blue-darker mb-6">Cara Kerja</h2>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div class="bg-white-light rounded-3xl p-6 border border-tosca-light-active flex items-center gap-4 hover:-translate-y-1 transition-transform">
-                    <div class="w-12 h-12 shrink-0 rounded-full bg-tosca flex items-center justify-center text-white font-bold text-lg">1</div>
-                    <div>
-                        <h3 class="font-semibold text-blue-darker text-sm mb-1">Serahkan unit</h3>
-                        <p class="text-[12px] text-gray-500 font-normal">Admin mencatat dan memberi nomor nota.</p>
-                    </div>
+
+        <?php endif; ?>
+
+
+        <!-- ====================================================== -->
+        <!-- CARA KERJA DINAMIS                                     -->
+        <!-- ====================================================== -->
+
+        <?php if (!empty($konten_langkah)): ?>
+
+            <div class="mt-16 mb-10">
+
+                <h2 class="text-[20px] font-bold text-blue-darker mb-6">
+                    Cara Kerja
+                </h2>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+
+                    <?php foreach ($konten_langkah as $index => $card): ?>
+
+                        <div class="bg-white-light rounded-3xl p-6 border
+                    <?= $index === 0
+                            ? 'border-tosca-light-active'
+                            : 'border-gray-100' ?>
+                    flex items-center gap-4
+                    hover:-translate-y-1 transition-transform">
+
+                            <!-- NOMOR LANGKAH OTOMATIS -->
+                            <div class="w-12 h-12 shrink-0 rounded-full
+                        bg-tosca flex items-center justify-center
+                        text-white font-bold text-lg">
+
+                                <?= $index + 1 ?>
+
+                            </div>
+
+                            <div style="min-width: 0; overflow-wrap: anywhere">
+
+                                <h3 class="font-semibold text-blue-darker
+                            text-sm mb-1">
+
+                                    <?= e($card['judul']) ?>
+
+                                </h3>
+
+                                <p class="text-[12px] text-gray-500 font-normal">
+
+                                    <?= nl2br(e($card['deskripsi'])) ?>
+
+                                </p>
+
+                            </div>
+
+                        </div>
+
+                    <?php endforeach; ?>
+
                 </div>
-                <div class="bg-white-light rounded-3xl p-6 border border-gray-100 flex items-center gap-4 hover:-translate-y-1 transition-transform">
-                    <div class="w-12 h-12 shrink-0 rounded-full bg-tosca flex items-center justify-center text-white font-bold text-lg">2</div>
-                    <div>
-                        <h3 class="font-semibold text-blue-darker text-sm mb-1">Pantau status</h3>
-                        <p class="text-[12px] text-gray-500 font-normal">Masukkan nomor nota di halaman ini kapan saja.</p>
-                    </div>
-                </div>
-                <div class="bg-white-light rounded-3xl p-6 border border-gray-100 flex items-center gap-4 hover:-translate-y-1 transition-transform">
-                    <div class="w-12 h-12 shrink-0 rounded-full bg-tosca flex items-center justify-center text-white font-bold text-lg">3</div>
-                    <div>
-                        <h3 class="font-semibold text-blue-darker text-sm mb-1">Ambil perangkat</h3>
-                        <p class="text-[12px] text-gray-500 font-normal">Datang saat status Selesai dan bawa nota.</p>
-                    </div>
-                </div>
+
             </div>
-        </div>
+
+        <?php endif; ?>
 
 
     <?php else: ?>

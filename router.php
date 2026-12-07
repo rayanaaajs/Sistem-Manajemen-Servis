@@ -31,6 +31,7 @@ $routes = [
     '/admin/tambah-pelanggan'   => 'admin/tambah_pelanggan.php',
     '/admin/edit-pelanggan'     => 'admin/edit_pelanggan.php',
     '/admin/detail-pelanggan'   => 'admin/detail_pelanggan.php',
+    '/admin/konten-website' => 'admin/konten_website.php',
 
     '/teknisi/dashboard'        => 'teknisi/dashboard.php',
     '/teknisi/edit-servis'      => 'teknisi/edit_servis.php',

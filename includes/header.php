@@ -55,7 +55,6 @@ $search_placeholder = $search_placeholder ?? 'Cari nomor nota';
         <div class="flex flex-col items-center justify-center pt-10 pb-8">
             <img src="<?= $base ?>assets/img/logo-text.png" alt="Singhasari Computer Logo" class="w-35 mb-3">
         </div>
-
         <!-- Navigation Menu -->
         <nav class="flex-1 px-5 mt-4 space-y-2">
             <!-- Link Dashboard (admin/dashboard.php atau teknisi/dashboard.php) -->
@@ -123,6 +122,17 @@ $search_placeholder = $search_placeholder ?? 'Cari nomor nota';
                             d="M12 8v4l3 3m6-3a9 9 0 1 1-18 0a9 9 0 0 1 18 0" />
                     </svg>
                     Riwayat
+                </a>
+            <?php endif; ?>
+
+            <?php if ($is_admin): ?>
+                <a href="/admin/konten-website"
+                    class="flex items-center gap-4 px-4 py-3.5 rounded-xl font-medium transition-all <?= ($currentPage === 'konten_website.php') ? 'bg-orange text-white-light' : 'text-gray-300 hover:text-white-light hover:bg-white/10' ?>">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="3" width="18" height="18" rx="2" />
+                        <path d="M3 9h18M9 9v12" />
+                    </svg>
+                    Konten Website
                 </a>
             <?php endif; ?>
         </nav>
