@@ -16,7 +16,6 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 // ========================================
-// AMBIL DAN VALIDASI INPUT
 // ========================================
 
 $nota = trim((string) ($_POST['nota'] ?? ''));
