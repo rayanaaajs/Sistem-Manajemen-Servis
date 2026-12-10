@@ -133,68 +133,13 @@ if (!function_exists('ambilDaftarTipeSparepart')) {
 }
 
 // ==============================================================================
-// ENDPOINT AJAX: DETAIL RIWAYAT, TAMBAH, EDIT, & HAPUS TANPA RELOAD
+// ENDPOINT AJAX: TAMBAH, EDIT, & HAPUS TANPA RELOAD
 // ==============================================================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
   header('Content-Type: application/json; charset=utf-8');
   $flags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE;
   $action = (string) $_POST['ajax_action'];
 
-  // Detail riwayat pemakaian (dapat diakses semua role yang login)
-  if ($action === 'detail') {
-    $idRaw = $_POST['id_sparepart'] ?? null;
-    $idSparepart = is_scalar($idRaw)
-      ? filter_var($idRaw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
-      : false;
-
-    if ($idSparepart === false) {
-      http_response_code(422);
-      echo json_encode(['success' => false, 'message' => 'ID sparepart tidak valid.'], $flags);
-      exit;
-    }
-
-    $riwayat = [];
-    try {
-      $stmtRiwayat = $pdo->prepare("
-        SELECT
-          ds.no_nota,
-          ds.jumlah_dipakai,
-          s.tanggal_masuk,
-          s.jenis_barang,
-          s.merek_dan_spesifikasi,
-          s.status_pengerjaan
-        FROM public.detail_servis ds
-        LEFT JOIN public.servis s ON s.no_nota = ds.no_nota
-        WHERE ds.id_sparepart = :id
-        ORDER BY s.tanggal_masuk DESC NULLS LAST, ds.no_nota DESC
-        LIMIT 10
-      ");
-      $stmtRiwayat->execute(['id' => (int) $idSparepart]);
-      foreach ($stmtRiwayat->fetchAll(PDO::FETCH_ASSOC) as $r) {
-        $tglRaw = (string) ($r['tanggal_masuk'] ?? '');
-        $tglFormat = $tglRaw !== '' ? date('d M Y', strtotime($tglRaw)) : '-';
-        $perangkat = trim(((string) ($r['jenis_barang'] ?? '')) . ' ' . ((string) ($r['merek_dan_spesifikasi'] ?? '')));
-
-        $riwayat[] = [
-          'no_nota' => (string) ($r['no_nota'] ?? '-'),
-          'jumlah' => (int) ($r['jumlah_dipakai'] ?? 0),
-          'tanggal' => $tglFormat,
-          'perangkat' => $perangkat !== '' ? $perangkat : '-',
-          'status' => (string) ($r['status_pengerjaan'] ?? '-'),
-        ];
-      }
-    } catch (PDOException $e) {
-      error_log('sparepart/index.php (ajax detail): ' . $e->getMessage());
-    }
-
-    echo json_encode([
-      'success' => true,
-      'riwayat' => $riwayat,
-    ], $flags);
-    exit;
-  }
-
-  // Tambah, Edit, Hapus khusus Admin
   if (!$isAdmin) {
     http_response_code(403);
     echo json_encode(['success' => false, 'message' => 'Akses hanya untuk admin.'], $flags);
@@ -399,7 +344,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
 // ==============================================================================
 $page_title = 'Sparepart';
 $active_menu = 'sparepart';
-$search_placeholder = 'Cari nama, tipe, atau kode sparepart...';
+$search_placeholder = 'Cari nama atau tipe sparepart...';
 
 $sparepart_list = [];
 $tipe_list = [];
@@ -533,7 +478,7 @@ require_once __DIR__ . '/../includes/header.php';
           <tr class="hover:bg-warning-light/40 transition-colors row-sparepart"
             data-id="<?= (int) $row['id'] ?>"
             data-status="<?= e($row['status']) ?>"
-            data-search="<?= e($row['nama'] . ' ' . $row['tipe'] . ' ' . $row['id']) ?>">
+            data-search="<?= e($row['nama'] . ' ' . $row['tipe']) ?>">
 
             <!-- Nama Sparepart & Tipe -->
             <td class="py-4 px-5">
@@ -629,7 +574,7 @@ require_once __DIR__ . '/../includes/header.php';
 </div>
 
 <!-- ==============================================================================
-     MODAL DETAIL SPAREPART (POP-UP INSTAN, TANPA RINGKASAN SPAREPART)
+     MODAL DETAIL SPAREPART (POP-UP INSTAN, TANPA ID & TANPA RIWAYAT SERVIS)
      ============================================================================== -->
 <div id="modalDetailSparepart" class="fixed inset-0 z-100 hidden items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="judulModalDetailSparepart">
   <div id="backdropDetailSparepart" class="absolute inset-0 bg-black/40 backdrop-blur-sm"></div>
@@ -649,10 +594,7 @@ require_once __DIR__ . '/../includes/header.php';
         SP
       </div>
       <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2 flex-wrap">
-          <h4 id="detailNamaSparepart" class="text-base font-bold text-blue-darker truncate">-</h4>
-          <span id="detailKodeSparepart" class="text-[11px] font-semibold text-white-dark-hover">#0</span>
-        </div>
+        <h4 id="detailNamaSparepart" class="text-base font-bold text-blue-darker truncate">-</h4>
         <div class="mt-1 flex items-center gap-2 flex-wrap">
           <span id="detailTipeBadge" class="hidden px-2.5 py-0.5 rounded-full bg-white-hover text-white-darker text-[11px] font-medium"></span>
           <span id="detailTanpaTipe" class="text-xs text-white-dark-hover">Tanpa tipe spesifik</span>
@@ -661,7 +603,7 @@ require_once __DIR__ . '/../includes/header.php';
     </div>
 
     <!-- Grid Informasi Utama -->
-    <div class="grid grid-cols-2 gap-3.5 mb-6">
+    <div class="grid grid-cols-2 gap-3.5">
       <div class="rounded-2xl border border-white-hover bg-white-light p-4">
         <p class="text-xs text-white-dark-hover font-medium mb-1.5">Status</p>
         <span id="detailStatusBadge" class="inline-block px-3.5 py-1 rounded-full text-xs font-semibold bg-success-light text-success-dark">
@@ -683,18 +625,6 @@ require_once __DIR__ . '/../includes/header.php';
       <div class="rounded-2xl border border-white-hover bg-white-light p-4">
         <p class="text-xs text-white-dark-hover font-medium mb-1">Terpakai</p>
         <p id="detailTerpakaiSparepart" class="text-base font-bold text-blue-darker">0 item</p>
-      </div>
-    </div>
-
-    <!-- Riwayat Pemakaian Servis -->
-    <div>
-      <div class="flex items-center justify-between mb-2.5">
-        <h4 class="text-sm font-bold text-blue-darker">Riwayat Pemakaian Servis</h4>
-        <span id="detailRiwayatCount" class="text-[11px] font-medium text-white-dark-hover"></span>
-      </div>
-
-      <div id="detailRiwayatContainer" class="rounded-2xl border border-white-hover bg-white-light-hover p-3.5 max-h-48 overflow-y-auto space-y-2">
-        <p class="text-xs text-white-dark-hover text-center py-3">Memuat riwayat pemakaian...</p>
       </div>
     </div>
 
@@ -873,7 +803,7 @@ require_once __DIR__ . '/../includes/header.php';
     let entries = initialItems.map(item => ({
       item,
       row: rowMap.get(Number(item.id)),
-      search: `${item.nama} ${item.tipe} ${item.id}`.toLocaleLowerCase("id-ID"),
+      search: `${item.nama} ${item.tipe}`.toLocaleLowerCase("id-ID"),
       status: item.status,
     })).filter(entry => Boolean(entry.row));
 
@@ -928,25 +858,25 @@ require_once __DIR__ . '/../includes/header.php';
       tr.className = "hover:bg-warning-light/40 transition-colors row-sparepart";
       tr.dataset.id = String(item.id);
       tr.dataset.status = item.status;
-      tr.dataset.search = `${item.nama} ${item.tipe || ""} ${item.id}`;
+      tr.dataset.search = `${item.nama} ${item.tipe || ""}`;
 
-      const badgeStatusHtml = item.status === "Aman"
-        ? '<span class="inline-block w-28 py-2 rounded-full text-xs font-semibold bg-success-light text-success-dark tracking-wide">Aman</span>'
-        : item.status === "Menipis"
-          ? '<span class="inline-block w-28 py-2 rounded-full text-xs font-semibold bg-warning-light text-warning-dark tracking-wide">Menipis</span>'
-          : '<span class="inline-block w-28 py-2 rounded-full text-xs font-semibold bg-danger-light text-danger-dark tracking-wide">Habis</span>';
+      const badgeStatusHtml = item.status === "Aman" ?
+        '<span class="inline-block w-28 py-2 rounded-full text-xs font-semibold bg-success-light text-success-dark tracking-wide">Aman</span>' :
+        item.status === "Menipis" ?
+        '<span class="inline-block w-28 py-2 rounded-full text-xs font-semibold bg-warning-light text-warning-dark tracking-wide">Menipis</span>' :
+        '<span class="inline-block w-28 py-2 rounded-full text-xs font-semibold bg-danger-light text-danger-dark tracking-wide">Habis</span>';
 
-      const tipeBadgeHtml = item.tipe
-        ? `<span class="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-white-hover text-white-darker text-[11px] font-medium">${escapeHtml(item.tipe)}</span>`
-        : "";
+      const tipeBadgeHtml = item.tipe ?
+        `<span class="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-white-hover text-white-darker text-[11px] font-medium">${escapeHtml(item.tipe)}</span>` :
+        "";
 
-      const editBtnHtml = IS_ADMIN
-        ? `<button type="button" data-edit-id="${Number(item.id)}" class="px-3.5 py-2 rounded-full border border-tosca-darker text-tosca-darker hover:bg-tosca-darker hover:text-white-light text-xs font-semibold transition cursor-pointer">Edit</button>`
-        : "";
+      const editBtnHtml = IS_ADMIN ?
+        `<button type="button" data-edit-id="${Number(item.id)}" class="px-3.5 py-2 rounded-full border border-tosca-darker text-tosca-darker hover:bg-tosca-darker hover:text-white-light text-xs font-semibold transition cursor-pointer">Edit</button>` :
+        "";
 
-      const hapusBtnHtml = (IS_ADMIN && item.boleh_hapus)
-        ? `<button type="button" data-hapus-id="${Number(item.id)}" data-hapus-nama="${escapeHtml(item.nama)}" class="px-3.5 py-2 rounded-full border border-danger text-danger hover:bg-danger hover:text-white-light text-xs font-semibold transition cursor-pointer">Hapus</button>`
-        : "";
+      const hapusBtnHtml = (IS_ADMIN && item.boleh_hapus) ?
+        `<button type="button" data-hapus-id="${Number(item.id)}" data-hapus-nama="${escapeHtml(item.nama)}" class="px-3.5 py-2 rounded-full border border-danger text-danger hover:bg-danger hover:text-white-light text-xs font-semibold transition cursor-pointer">Hapus</button>` :
+        "";
 
       tr.innerHTML = `
         <td class="py-4 px-5">
@@ -988,9 +918,13 @@ require_once __DIR__ . '/../includes/header.php';
 
     const syncMasterOrderAndCounts = () => {
       entries.sort((a, b) => {
-        const cmpNama = String(a.item.nama).localeCompare(String(b.item.nama), "id-ID", { sensitivity: "base" });
+        const cmpNama = String(a.item.nama).localeCompare(String(b.item.nama), "id-ID", {
+          sensitivity: "base"
+        });
         if (cmpNama !== 0) return cmpNama;
-        const cmpTipe = String(a.item.tipe || "").localeCompare(String(b.item.tipe || ""), "id-ID", { sensitivity: "base" });
+        const cmpTipe = String(a.item.tipe || "").localeCompare(String(b.item.tipe || ""), "id-ID", {
+          sensitivity: "base"
+        });
         if (cmpTipe !== 0) return cmpTipe;
         return Number(a.item.id) - Number(b.item.id);
       });
@@ -1004,7 +938,10 @@ require_once __DIR__ . '/../includes/header.php';
     };
 
     const render = () => {
-      const filtered = entries.filter(({ search, status }) =>
+      const filtered = entries.filter(({
+          search,
+          status
+        }) =>
         search.includes(searchQuery) &&
         (activeFilter === "all" || status === activeFilter)
       );
@@ -1012,12 +949,16 @@ require_once __DIR__ . '/../includes/header.php';
       const pageCount = Math.max(1, Math.ceil(total / PER_PAGE));
       currentPage = Math.min(Math.max(1, currentPage), pageCount);
 
-      entries.forEach(({ row }) => {
+      entries.forEach(({
+        row
+      }) => {
         row.style.display = "none";
       });
       filtered
         .slice((currentPage - 1) * PER_PAGE, currentPage * PER_PAGE)
-        .forEach(({ row }) => {
+        .forEach(({
+          row
+        }) => {
           row.style.display = "";
         });
 
@@ -1078,7 +1019,7 @@ require_once __DIR__ . '/../includes/header.php';
     render();
 
     // =========================================================================
-    // POP-UP MODAL DETAIL SPAREPART (SEMUA ROLE)
+    // POP-UP MODAL DETAIL SPAREPART (SEMUA ROLE - 100% INSTAN TANPA REQUEST)
     // =========================================================================
     const modalDetail = document.getElementById("modalDetailSparepart");
     const backdropDetail = document.getElementById("backdropDetailSparepart");
@@ -1088,7 +1029,6 @@ require_once __DIR__ . '/../includes/header.php';
 
     const detailInisial = document.getElementById("detailInisialSparepart");
     const detailNama = document.getElementById("detailNamaSparepart");
-    const detailKode = document.getElementById("detailKodeSparepart");
     const detailTipeBadge = document.getElementById("detailTipeBadge");
     const detailTanpaTipe = document.getElementById("detailTanpaTipe");
     const detailStatusBadge = document.getElementById("detailStatusBadge");
@@ -1096,20 +1036,15 @@ require_once __DIR__ . '/../includes/header.php';
     const detailMinStok = document.getElementById("detailMinStokSparepart");
     const detailHarga = document.getElementById("detailHargaSparepart");
     const detailTerpakai = document.getElementById("detailTerpakaiSparepart");
-    const detailRiwayatCount = document.getElementById("detailRiwayatCount");
-    const detailRiwayatContainer = document.getElementById("detailRiwayatContainer");
 
     let currentDetailItem = null;
-    let detailRequestSeq = 0;
 
-    const bukaModalDetail = async (item, triggerEl) => {
+    const bukaModalDetail = (item, triggerEl) => {
       triggerTerakhir = triggerEl;
       currentDetailItem = item;
-      const reqSeq = ++detailRequestSeq;
 
       detailInisial.textContent = item.inisial || "SP";
       detailNama.textContent = item.nama || "-";
-      detailKode.textContent = `#${Number(item.id)}`;
 
       if (item.tipe) {
         detailTipeBadge.textContent = item.tipe;
@@ -1129,45 +1064,9 @@ require_once __DIR__ . '/../includes/header.php';
       detailHarga.textContent = `Rp ${formatRupiah(item.harga)}`;
       detailTerpakai.textContent = item.terpakai || "0 item";
 
-      detailRiwayatCount.textContent = "";
-      detailRiwayatContainer.innerHTML = '<p class="text-xs text-white-dark-hover text-center py-3">Memuat riwayat pemakaian...</p>';
-
       modalDetail.classList.remove("hidden");
       modalDetail.classList.add("flex");
       btnTutupDetail.focus();
-
-      try {
-        const fd = new FormData();
-        fd.append("ajax_action", "detail");
-        fd.append("id_sparepart", String(item.id));
-
-        const res = await fetch(ENDPOINT_URL, { method: "POST", body: fd });
-        const data = await res.json();
-        if (reqSeq !== detailRequestSeq) return;
-
-        const riwayat = Array.isArray(data.riwayat) ? data.riwayat : [];
-        if (riwayat.length === 0) {
-          detailRiwayatCount.textContent = "0 transaksi";
-          detailRiwayatContainer.innerHTML = '<p class="text-xs text-white-dark-hover text-center py-3">Sparepart ini belum pernah digunakan pada transaksi servis.</p>';
-          return;
-        }
-
-        detailRiwayatCount.textContent = `${riwayat.length} terbaru`;
-        detailRiwayatContainer.innerHTML = riwayat.map(r => `
-          <div class="flex items-center justify-between gap-3 rounded-xl bg-white-light border border-white-hover px-3.5 py-2.5 text-xs">
-            <div class="min-w-0">
-              <p class="font-bold text-blue-darker truncate">${escapeHtml(r.no_nota)} · ${escapeHtml(r.perangkat)}</p>
-              <p class="text-[11px] text-white-dark-hover mt-0.5">${escapeHtml(r.tanggal)} · ${escapeHtml(r.status)}</p>
-            </div>
-            <span class="shrink-0 px-2.5 py-1 rounded-full bg-orange-light text-orange-dark font-bold text-[11px]">
-              ${Number(r.jumlah)} pcs
-            </span>
-          </div>
-        `).join("");
-      } catch (err) {
-        if (reqSeq !== detailRequestSeq) return;
-        detailRiwayatContainer.innerHTML = '<p class="text-xs text-white-dark-hover text-center py-3">Riwayat pemakaian tidak tersedia.</p>';
-      }
     };
 
     const tutupModalDetail = () => {
@@ -1249,9 +1148,9 @@ require_once __DIR__ . '/../includes/header.php';
       if (!modalTipe || !modalSaranTipe) return;
       modalSaranTipe.replaceChildren();
       const q = modalTipe.value.trim().toLowerCase();
-      const hasil = (q === ""
-        ? daftarTipe
-        : daftarTipe.filter(t => String(t.nama_tipe || "").toLowerCase().includes(q))
+      const hasil = (q === "" ?
+        daftarTipe :
+        daftarTipe.filter(t => String(t.nama_tipe || "").toLowerCase().includes(q))
       ).slice(0, 12);
 
       hasil.forEach(t => {
@@ -1448,7 +1347,7 @@ require_once __DIR__ . '/../includes/header.php';
         const entryBaru = {
           item: itemBaru,
           row: rowBaru,
-          search: `${itemBaru.nama} ${itemBaru.tipe || ""} ${itemBaru.id}`.toLocaleLowerCase("id-ID"),
+          search: `${itemBaru.nama} ${itemBaru.tipe || ""}`.toLocaleLowerCase("id-ID"),
           status: itemBaru.status,
         };
 
