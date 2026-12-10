@@ -60,7 +60,7 @@ $terkunci = $sisa_detik > 0;
                         </svg>
                     </div>
 
-                    <input type="text" id="input-nota" name="nota" value="<?= e($nota_input) ?>" placeholder="Masukkan Nomor Nota Anda" required class="w-full pl-14 pr-32 py-5 bg-white-light border border-tosca-light-active rounded-full text-gray-700 text-sm focus:outline-none focus:ring-1 focus:ring-tosca/50 transition-all" required>
+                    <input type="text" id="input-nota" name="nota" value="<?= e($nota_input) ?>" placeholder="Masukkan Nomor Nota Anda" pattern="[A-Za-z0-9\-]+" required class="w-full pl-14 pr-32 py-5 bg-white-light border border-tosca-light-active rounded-full text-gray-700 text-sm focus:outline-none focus:ring-1 focus:ring-tosca/50 transition-all" required>
                     <input type="hidden" name="pin_verifikasi" id="hidden-pin" value="">
 
                     <button type="button" id="btn-lacak" <?= $terkunci ? 'disabled' : '' ?> class="disabled:opacity-50 disabled:cursor-not-allowed absolute right-2 top-2 bottom-2 bg-tosca hover:bg-tosca-hover text-white px-8 rounded-full text-sm font-semibold transition-colors cursor-pointer">
