@@ -67,7 +67,7 @@ function cmsRedirect(string $category): void
 {
     header(
         'Location: ' . CMS_URL
-        . '?kategori=' . rawurlencode($category),
+            . '?kategori=' . rawurlencode($category),
         true,
         303
     );
@@ -146,7 +146,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ) {
                 throw new DomainException(
                     'Judul wajib diisi (maks. 100 karakter) '
-                    . 'dan deskripsi maks. 1000 karakter.'
+                        . 'dan deskripsi maks. 1000 karakter.'
                 );
             }
 
@@ -212,11 +212,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (
                 $action === 'edit'
                 && $editor['updated_at']
-                    !== (string) $current['updated_at']
+                !== (string) $current['updated_at']
             ) {
                 throw new DomainException(
                     'Card telah diubah oleh sesi lain. '
-                    . 'Batal lalu buka ulang card.'
+                        . 'Batal lalu buka ulang card.'
                 );
             }
         }
@@ -411,7 +411,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $_SESSION['cms_flash'] = $message;
 
         cmsRedirect($category);
-
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
@@ -454,7 +453,6 @@ try {
         FROM public.konten_website
         ORDER BY kategori, urutan, id_konten
     ")->fetchAll(PDO::FETCH_ASSOC);
-
 } catch (PDOException $e) {
     error_log(
         'konten_website baca: ' . $e->getMessage()
@@ -486,7 +484,6 @@ if (!$loadFailed && $_SERVER['REQUEST_METHOD'] === 'GET') {
             'updated_at' => '',
             'aksi' => 'tambah'
         ];
-
     } elseif (isset($_GET['edit'])) {
         $editId = cmsId($_GET['edit']);
 
@@ -501,7 +498,6 @@ if (!$loadFailed && $_SERVER['REQUEST_METHOD'] === 'GET') {
         if (!$editor) {
             $error = 'Card tidak ditemukan.';
         }
-
     } elseif (isset($_GET['hapus'])) {
         $deleteId = cmsId($_GET['hapus']);
 
@@ -618,10 +614,8 @@ require_once __DIR__ . '/../includes/header.php';
     .cms-stats,
     .cms-grid {
         display: grid;
-        grid-template-columns: repeat(
-            auto-fit,
-            minmax(min(100%, 220px), 1fr)
-        );
+        grid-template-columns: repeat(auto-fit,
+                minmax(min(100%, 220px), 1fr));
         gap: 14px;
     }
 
@@ -703,8 +697,9 @@ require_once __DIR__ . '/../includes/header.php';
     .cms-muted {
         font-size: 12px;
         color: #656b70;
-        white-space: pre-wrap;
+        white-space: normal;
         overflow-wrap: anywhere;
+        padding-bottom: 2px;
     }
 
     .cms-actions {
@@ -758,9 +753,7 @@ require_once __DIR__ . '/../includes/header.php';
 
     .cms-icon-grid {
         display: grid;
-        grid-template-columns: repeat(
-            auto-fit, minmax(72px, 1fr)
-        );
+        grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
         gap: 7px;
         margin: 8px 0;
     }
@@ -819,6 +812,24 @@ require_once __DIR__ . '/../includes/header.php';
 
     .cms-dialog .cms-panel {
         margin: 0;
+    }
+
+    .cms [hidden] {
+        display: none !important;
+    }
+
+    .cms-arrow-mobile {
+        display: none;
+    }
+
+    @media (max-width: 640px) {
+        .cms-arrow-desktop {
+            display: none;
+        }
+
+        .cms-arrow-mobile {
+            display: inline;
+        }
     }
 
     .cms [hidden] {
@@ -1080,7 +1091,7 @@ require_once __DIR__ . '/../includes/header.php';
 
                             <?= e(
                                 $editor['deskripsi']
-                                ?: 'Deskripsi card'
+                                    ?: 'Deskripsi card'
                             ) ?>
 
                         </p>
@@ -1205,8 +1216,8 @@ require_once __DIR__ . '/../includes/header.php';
                         </div>
 
                         <span class="cms-status <?= $active
-                            ? ''
-                            : 'cms-status-off' ?>">
+                                                    ? ''
+                                                    : 'cms-status-off' ?>">
 
                             <?= $active ? 'Aktif' : 'Nonaktif' ?>
 
@@ -1239,24 +1250,26 @@ require_once __DIR__ . '/../includes/header.php';
                                 class="cms-btn"
                                 name="aksi"
                                 value="up"
-                                aria-label="Naikkan urutan"
-                                title="Naikkan urutan"
+                                aria-label="Urutan sebelumnya"
+                                title="Urutan sebelumnya"
                                 <?= $index === 0
                                     ? 'disabled'
                                     : '' ?>>
-                                ↑
+                                <span class="cms-arrow-desktop" aria-hidden="true">←</span>
+                                <span class="cms-arrow-mobile" aria-hidden="true">↑</span>
                             </button>
 
                             <button
                                 class="cms-btn"
                                 name="aksi"
                                 value="down"
-                                aria-label="Turunkan urutan"
-                                title="Turunkan urutan"
+                                aria-label="Urutan berikutnya"
+                                title="Urutan berikutnya"
                                 <?= $index === count($visibleCards) - 1
                                     ? 'disabled'
                                     : '' ?>>
-                                ↓
+                                <span class="cms-arrow-desktop" aria-hidden="true">→</span>
+                                <span class="cms-arrow-mobile" aria-hidden="true">↓</span>
                             </button>
 
                         </form>
@@ -1264,9 +1277,9 @@ require_once __DIR__ . '/../includes/header.php';
                         <!-- EDIT -->
                         <a class="cms-btn"
                             href="<?= e(
-                                $tabUrl . '&edit='
-                                . (int) $item['id_konten']
-                            ) ?>">
+                                        $tabUrl . '&edit='
+                                            . (int) $item['id_konten']
+                                    ) ?>">
                             Edit
                         </a>
 
@@ -1299,9 +1312,9 @@ require_once __DIR__ . '/../includes/header.php';
                         <!-- HAPUS -->
                         <a class="cms-btn cms-danger"
                             href="<?= e(
-                                $tabUrl . '&hapus='
-                                . (int) $item['id_konten']
-                            ) ?>">
+                                        $tabUrl . '&hapus='
+                                            . (int) $item['id_konten']
+                                    ) ?>">
                             Hapus
                         </a>
 
