@@ -24,6 +24,29 @@ if ($no_nota === '' || strlen($no_nota) > 10) {
   exit;
 }
 
+// Validasi ringkasan checklist yang disimpan pada kolom catatan_cek_fisik.
+function validasiCatatanAwal(string $catatan): void
+{
+  if (preg_match('//u', $catatan) !== 1 || str_contains($catatan, "\0") || preg_match_all('/./us', $catatan) > 255) {
+    throw new DomainException('Catatan awal maksimal 255 karakter dan harus berupa teks yang valid.');
+  }
+  $komponen = ['Casing', 'Mur / Baut', 'Baterai', 'Port', 'Engsel', 'Keyboard', 'Layar', 'Charger / Adaptor', 'Touchpad', 'Storage', 'Speaker', 'WiFi', 'Segel'];
+  $terisi = [];
+  foreach (preg_split('/\r\n|\r|\n/', $catatan) as $baris) {
+    if (!preg_match('/^(Baik|Cacat|Tidak Berlaku): (.+)$/u', $baris, $m)) continue;
+    $items = explode(', ', $m[2]);
+    // Catatan bebas yang kebetulan berawalan label tetap dipertahankan.
+    if (array_diff($items, $komponen)) continue;
+    foreach ($items as $item) {
+      if (isset($terisi[$item])) throw new DomainException('Setiap komponen checklist hanya boleh memiliki satu kondisi.');
+      $terisi[$item] = true;
+    }
+  }
+  if (count($terisi) !== count($komponen)) {
+    throw new DomainException('Catatan awal wajib diisi. Lengkapi 13 kondisi fisik (Baik, Cacat, atau Tidak Berlaku).');
+  }
+}
+
 function jsAlertBackEdit($pesan)
 {
   $jsonPesan = json_encode((string)$pesan, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE);
@@ -101,8 +124,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       $jenis = sipPost('jenis_barang');
       $merek = sipPost('merek_spesifikasi');
       $keluhan = sipPost('keluhan');
-      if (sipLength($jenis) > 30 || sipLength(sipPost('kelengkapan')) > 255 || sipLength($keluhan) > 255 || sipLength(sipPost('catatan_cek_fisik')) > 255) throw new DomainException('Jenis barang maksimal 30 karakter; kelengkapan, keluhan dan catatan fisik maksimal 255 karakter.');
-      $kondisi = sipPost('kondisi_unit');
+      if (sipLength($jenis) > 30 || sipLength(sipPost('kelengkapan')) > 255 || sipLength($keluhan) > 255) throw new DomainException('Jenis barang maksimal 30 karakter; kelengkapan dan keluhan maksimal 255 karakter.');
+      // Catatan dan kondisi awal hanya boleh dikoreksi saat Menunggu.
+      $ubahAwal = $old['status_pengerjaan'] === 'Menunggu' && !sipLunas($old);
+      $kondisi = $ubahAwal ? sipPost('kondisi_unit') : $old['kondisi_awal_unit'];
+      $catatanLama = str_replace(["\r\n", "\r"], "\n", (string) ($old['catatan_cek_fisik'] ?? ''));
+      $catatanBaru = $ubahAwal ? str_replace(["\r\n", "\r"], "\n", sipPost('catatan_cek_fisik')) : $catatanLama;
+      $catatanBerubah = $ubahAwal && trim($catatanBaru) !== trim($catatanLama);
+      // Nota lama yang tidak lengkap tetap dapat diproses tanpa mengarang hasil cek.
+      if ($catatanBerubah) validasiCatatanAwal($catatanBaru);
+      if ($ubahAwal && $kondisi === '' && $old['kondisi_awal_unit'] === null) $kondisi = null;
+      $pemeriksaanBerubah = $ubahAwal && ($kondisi !== $old['kondisi_awal_unit'] || $catatanBerubah);
       $izin = sipPost('persetujuan_bongkar');
       $layanan = sipPost('jenis_layanan', (string)$old['jenis_layanan']);
       $idTek = filter_var(sipPost('id_karyawan', (string)$old['id_karyawan']), FILTER_VALIDATE_INT);
@@ -110,7 +142,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       $tglMasuk = sipTanggal(substr((string)$old['tanggal_masuk'], 0, 10));
       $estimasi = sipTanggal(sipPost('tgl_estimasi'));
       if (sipLength($nama) < 2 || $alamat === '' || $jenis === '' || $merek === '' || $keluhan === '') throw new DomainException('Data pelanggan dan perangkat wajib dilengkapi.');
-      if (!in_array($kondisi, ['Hidup', 'Mati', 'Blank'], true) || !in_array($izin, ['setuju', 'tidak_setuju'], true) || !in_array($layanan, ['Reguler', 'Express'], true) || !$idTek || $idTek < 1) throw new DomainException('Data penanganan tidak valid.');
+      if (($ubahAwal && $kondisi !== $old['kondisi_awal_unit'] && !in_array($kondisi, ['Hidup', 'Mati', 'Blank'], true)) || !in_array($izin, ['setuju', 'tidak_setuju'], true) || !in_array($layanan, ['Reguler', 'Express'], true) || !$idTek || $idTek < 1) throw new DomainException('Data penanganan tidak valid.');
       if ($estimasi < $tglMasuk) throw new DomainException('Tanggal estimasi tidak boleh sebelum tanggal masuk servis.');
       $ubahPenugasan = $old['status_pengerjaan'] === 'Menunggu' && !sipLunas($old);
       if (!$ubahPenugasan && ($idTek != (int)$old['id_karyawan'] || $layanan !== $old['jenis_layanan'])) throw new DomainException('Penugasan dan layanan terkunci setelah pengerjaan dimulai.');
@@ -119,12 +151,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       $stmt->execute(['nama' => $nama, 'hp' => $hp, 'alamat' => $alamat, 'id' => $old['id_pelanggan']]);
       $tanggalEstimasi = $estimasi . ' ' . (!empty($old['estimasi_pengambilan']) ? date('H:i:s', strtotime($old['estimasi_pengambilan'])) : '00:00:00');
       $urgent = $urgentFinal;
-      $stmt = $pdo->prepare('UPDATE servis SET jenis_barang=:jenis,merek_dan_spesifikasi=:merek,kelengkapan_barang=:kelengkapan,kondisi_awal_unit=:kondisi,password_perangkat=:password,keluhan_kerusakan=:keluhan,catatan_cek_fisik=:catatan,persetujuan_bongkar=:izin,biaya_jasa=:biaya,id_karyawan=:teknisi,estimasi_pengambilan=:estimasi,jenis_layanan=:layanan,biaya_urgent=:urgent WHERE no_nota=:nota');
-      $stmt->execute(['jenis' => $jenis, 'merek' => $merek, 'kelengkapan' => sipPost('kelengkapan'), 'kondisi' => $kondisi, 'password' => sipPost('password_perangkat'), 'keluhan' => $keluhan, 'catatan' => sipPost('catatan_cek_fisik'), 'izin' => sipIzinBongkar($pdo, $izin, (string)$old['persetujuan_bongkar']), 'biaya' => $biaya, 'teknisi' => $idTek, 'estimasi' => $tanggalEstimasi, 'layanan' => $layanan, 'urgent' => $urgent, 'nota' => $no_nota]);
-      // Pemeriksaan awal dapat dikoreksi Admin maupun teknisi yang ditugaskan.
-      $catatanLama = str_replace(["\r\n", "\r"], "\n", (string) ($old['catatan_cek_fisik'] ?? ''));
-      $catatanBaru = str_replace(["\r\n", "\r"], "\n", sipPost('catatan_cek_fisik'));
-      if ($kondisi !== (string) $old['kondisi_awal_unit'] || $catatanBaru !== $catatanLama) {
+      $setAwal = $pemeriksaanBerubah ? ',kondisi_awal_unit=:kondisi,catatan_cek_fisik=:catatan' : '';
+      $stmt = $pdo->prepare('UPDATE servis SET jenis_barang=:jenis,merek_dan_spesifikasi=:merek,kelengkapan_barang=:kelengkapan,password_perangkat=:password,keluhan_kerusakan=:keluhan,persetujuan_bongkar=:izin,biaya_jasa=:biaya,id_karyawan=:teknisi,estimasi_pengambilan=:estimasi,jenis_layanan=:layanan,biaya_urgent=:urgent' . $setAwal . ' WHERE no_nota=:nota');
+      $params = ['jenis' => $jenis, 'merek' => $merek, 'kelengkapan' => sipPost('kelengkapan'), 'password' => sipPost('password_perangkat'), 'keluhan' => $keluhan, 'izin' => sipIzinBongkar($pdo, $izin, (string)$old['persetujuan_bongkar']), 'biaya' => $biaya, 'teknisi' => $idTek, 'estimasi' => $tanggalEstimasi, 'layanan' => $layanan, 'urgent' => $urgent, 'nota' => $no_nota];
+      if ($pemeriksaanBerubah) {
+        $params['kondisi'] = $kondisi;
+        $params['catatan'] = $catatanBerubah ? $catatanBaru : $old['catatan_cek_fisik'];
+      }
+      $stmt->execute($params);
+      if ($pemeriksaanBerubah) {
         $stmt = $pdo->prepare('INSERT INTO tracking_servis (no_nota,keterangan,waktu_update,status_pengerjaan,id_karyawan) VALUES (:nota,:ket,NOW(),:status,:aktor)');
         $stmt->execute(['nota' => $no_nota, 'ket' => 'Pemeriksaan kondisi awal diperbarui.', 'status' => $old['status_pengerjaan'], 'aktor' => (int)$_SESSION['user_id']]);
       }
@@ -280,11 +315,12 @@ if ($formError !== '' && !hash_equals(sipSnapshot($data), $oldSnapshot)) {
   $oldInput = [];
   $formError .= ' Data terbaru dimuat karena kondisi nota berubah. Periksa kembali sebelum menyimpan.';
 }
-$kondisi_val        = $data['kondisi_awal_unit'] ?: 'Hidup';
+$kondisi_val        = (string) ($data['kondisi_awal_unit'] ?? '');
 $layanan_val        = $data['jenis_layanan'] ?: 'Reguler';
 $status_val         = $data['status_pengerjaan'] ?: 'Menunggu';
 $is_selesai = sipTerminal($data);
 $kunciPenugasan = $status_val !== 'Menunggu' || sipLunas($data);
+$kunciCatatanAwal = $kunciPenugasan;
 $kunciBiaya = sipLunas($data);
 $bisaKoreksiSparepart = sipBolehKoreksiSparepart($data);
 $koreksiSnapshot = $bisaKoreksiSparepart ? sipSnapshotKoreksi($data, $rawSp) : '';
@@ -562,8 +598,8 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
               <button
                 type="button"
                 data-val="<?= $optKondisi ?>"
-                <?= $is_selesai ? 'disabled' : '' ?>
-                class="kondisi-btn py-3 px-4 rounded-2xl text-sm transition text-center <?= $is_selesai ? 'cursor-not-allowed opacity-75' : 'cursor-pointer' ?> <?= $isAktif ? 'bg-tosca-dark text-white-light font-semibold shadow-xs' : 'border border-white-active bg-white-light-hover text-blue-darker font-medium ' . ($is_selesai ? '' : 'hover:bg-white-hover') ?>">
+                <?= $kunciCatatanAwal ? 'disabled' : '' ?>
+                class="kondisi-btn py-3 px-4 rounded-2xl text-sm transition text-center <?= $kunciCatatanAwal ? 'cursor-not-allowed opacity-75' : 'cursor-pointer' ?> <?= $isAktif ? 'bg-tosca-dark text-white-light font-semibold shadow-xs' : 'border border-white-active bg-white-light-hover text-blue-darker font-medium ' . ($kunciCatatanAwal ? '' : 'hover:bg-white-hover') ?>">
                 <?= $optKondisi ?>
               </button>
             <?php endforeach; ?>
@@ -722,7 +758,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
                 </svg>
               </button>
             </div>
-            <p class="mt-1 text-xs text-gray-500">Pilih hanya komponen yang diperiksa. Kosongkan jika tidak relevan.</p>
+            <p class="mt-1 text-xs text-gray-500">Isi semua 13 komponen. Pilih Tidak Berlaku jika komponen tidak terdapat pada perangkat.</p>
           </div>
           <div class="cek-fisik-body px-6 py-4">
             <div class="cek-fisik-grid">
@@ -730,66 +766,79 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Mur / Baut</span><select data-cek="Mur / Baut" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Mur / Baut">
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Baterai</span><select data-cek="Baterai" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Baterai">
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Port</span><select data-cek="Port" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Port">
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Engsel</span><select data-cek="Engsel" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Engsel">
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Keyboard</span><select data-cek="Keyboard" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Keyboard">
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Layar</span><select data-cek="Layar" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Layar">
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Charger / Adaptor</span><select data-cek="Charger / Adaptor" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Charger / Adaptor">
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Touchpad</span><select data-cek="Touchpad" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Touchpad">
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Storage</span><select data-cek="Storage" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Storage">
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Speaker</span><select data-cek="Speaker" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Speaker">
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>WiFi</span><select data-cek="WiFi" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi WiFi">
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Segel</span><select data-cek="Segel" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Segel">
                   <option value="">Belum dicek</option>
                   <option value="B">Baik</option>
                   <option value="C">Cacat</option>
+                  <option value="N">Tidak Berlaku</option>
                 </select></label>
               <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Pernah dibongkar</span><select id="cekPernahBongkar" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker">
                   <option value="">Belum dicek</option>
@@ -814,8 +863,9 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
         <textarea
           rows="3" maxlength="255"
           name="catatan_cek_fisik"
-          <?= $lockedInputAttr ?>
-          class="<?= $lockedInputClass ?>"><?= e($data['catatan_cek_fisik'] ?? '') ?></textarea>
+          <?= $kunciCatatanAwal ? 'readonly' : '' ?>
+          class="<?= $kunciCatatanAwal ? 'w-full px-4 py-3.5 rounded-2xl border border-white-hover bg-white-light-hover text-sm font-medium text-white-dark-hover focus:outline-none' : $lockedInputClass ?>"><?= e($data['catatan_cek_fisik'] ?? '') ?></textarea>
+        <?php if ($kunciCatatanAwal): ?><p class="mt-1 text-xs text-gray-500">Catatan awal terkunci setelah servis diterima teknisi.</p><?php endif; ?>
       </div>
 
       <div>
@@ -1255,7 +1305,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
 
     if (btnBukaModalSimpan && modalSimpan) {
       btnBukaModalSimpan.addEventListener("click", function() {
-        if (!validasiFormEdit()) return;
+        if (!validasiFormEdit() || !formEdit.reportValidity()) return;
 
         const selectBayar = document.getElementById("selectStatusPembayaran");
         const selectAmbil = document.getElementById("selectStatusPengambilan");
@@ -1333,6 +1383,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
       const inputKondisi = document.getElementById("inputKondisiUnit");
       kondisiBtns.forEach(btn => {
         btn.addEventListener("click", function() {
+          if (this.disabled) return;
           kondisiBtns.forEach(b => {
             b.className = "kondisi-btn py-3 px-4 rounded-2xl border border-white-active bg-white-light-hover text-blue-darker hover:bg-white-hover text-sm font-medium transition text-center cursor-pointer";
           });
@@ -1460,6 +1511,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     }
   }
 
+  #simpanCekFisik[hidden],
   #bukaCekFisik[hidden] {
     display: none !important;
   }
@@ -1517,7 +1569,8 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     }
     const catatan = document.querySelector('[name="catatan_awal"], [name="catatan_cek_fisik"]');
     const panel = document.getElementById('cekFisikCepat');
-    if (!catatan || !panel || catatan.readOnly) return;
+    if (!catatan || !panel) return;
+    const editable = !catatan.readOnly;
     const buka = document.getElementById('bukaCekFisik');
     if (typeof panel.showModal !== 'function') return;
     buka.hidden = false;
@@ -1529,16 +1582,29 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     const tambahan = document.getElementById('catatanTambahanCek');
     const panjang = document.getElementById('cekFisikPanjang');
     const terapkan = document.getElementById('simpanCekFisik');
+    if (!editable) {
+      fields.forEach(el => el.disabled = true);
+      bongkar.disabled = true;
+      tambahan.readOnly = true;
+      terapkan.hidden = true;
+      terapkan.disabled = true;
+      document.getElementById('batalCekFisik').textContent = 'Tutup';
+      document.getElementById('judulCekFisik').textContent = 'Hasil Checklist Kondisi Fisik';
+    }
     // Recognize only our own compact summary; keep old free-form notes intact.
     function baca() {
       const state = new Map();
+      let duplikat = false;
       let pernah = '';
       const notes = [];
-      for (const line of catatan.value.split('\n')) {
-        const match = line.match(/^(Baik|Cacat): (.+)$/);
+      for (const line of catatan.value.replace(/\r\n?/g, '\n').split('\n')) {
+        const match = line.match(/^(Baik|Cacat|Tidak Berlaku): (.+)$/);
         const items = match ? match[2].split(', ') : [];
         if (match && items.every(n => names.includes(n))) {
-          items.forEach(n => state.set(n, match[1] === 'Baik' ? 'B' : 'C'));
+          items.forEach(n => {
+            if (state.has(n)) duplikat = true;
+            state.set(n, match[1] === 'Baik' ? 'B' : (match[1] === 'Cacat' ? 'C' : 'N'));
+          });
         } else if (/^Pernah dibongkar: (Ya|Tidak)$/.test(line)) {
           pernah = line.split(': ')[1];
         } else {
@@ -1547,6 +1613,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
       }
       return {
         state,
+        duplikat,
         pernah,
         notes: notes.join('\n')
       };
@@ -1554,7 +1621,10 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
 
     function syncCek() {
       const data = baca();
-      count.textContent = `${data.state.size}/${fields.length} diperiksa`;
+      count.textContent = `${data.state.size}/${fields.length} diisi`;
+      const wajib = editable && catatan.value.replace(/\r\n?/g, '\n').trim() !== catatan.defaultValue.replace(/\r\n?/g, '\n').trim();
+      catatan.setCustomValidity(wajib && (data.state.size !== fields.length || data.duplikat)
+        ? 'Lengkapi 13 kondisi fisik tanpa duplikasi melalui checklist.' : '');
     }
 
     function isiDraft() {
@@ -1569,15 +1639,19 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     function ringkasanDraft() {
       const baik = fields.filter(el => el.value === 'B').map(el => el.dataset.cek);
       const cacat = fields.filter(el => el.value === 'C').map(el => el.dataset.cek);
-      return [baik.length ? `Baik: ${baik.join(', ')}` : '', cacat.length ? `Cacat: ${cacat.join(', ')}` : '', bongkar.value ? `Pernah dibongkar: ${bongkar.value}` : '', tambahan.value].filter(Boolean).join('\n');
+      const tidakBerlaku = fields.filter(el => el.value === 'N').map(el => el.dataset.cek);
+      return [baik.length ? `Baik: ${baik.join(', ')}` : '', cacat.length ? `Cacat: ${cacat.join(', ')}` : '', tidakBerlaku.length ? `Tidak Berlaku: ${tidakBerlaku.join(', ')}` : '', bongkar.value ? `Pernah dibongkar: ${bongkar.value}` : '', tambahan.value].filter(Boolean).join('\n');
     }
 
     function validasiDraft() {
-      const jumlah = ringkasanDraft().length;
+      const jumlah = Array.from(ringkasanDraft()).length;
+      const lengkap = fields.every(el => el.value !== '');
       panjang.textContent = `${jumlah}/255 karakter`;
-      pesan.hidden = jumlah <= 255;
-      pesan.textContent = jumlah > 255 ? 'Maksimal 255 karakter. Ringkas catatan tambahan terlebih dahulu.' : '';
-      return jumlah <= 255;
+      const error = jumlah > 255 ? 'Maksimal 255 karakter. Ringkas catatan tambahan terlebih dahulu.'
+        : (!lengkap ? 'Lengkapi seluruh 13 kondisi fisik.' : '');
+      pesan.textContent = error;
+      pesan.hidden = !editable || !error;
+      return !error;
     }
     buka.addEventListener('click', () => {
       isiDraft();
@@ -1588,7 +1662,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     [...fields, bongkar].forEach(el => el.addEventListener('change', validasiDraft));
     tambahan.addEventListener('input', validasiDraft);
     terapkan.addEventListener('click', () => {
-      if (!validasiDraft()) return;
+      if (!editable || !validasiDraft()) return;
       catatan.value = ringkasanDraft();
       catatan.dispatchEvent(new Event('input', {
         bubbles: true

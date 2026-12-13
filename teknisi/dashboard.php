@@ -73,14 +73,9 @@ try {
         WHERE s.id_karyawan = :k
           AND s.status_pengerjaan NOT IN ('Selesai', 'Dibatalkan')
         ORDER BY
-            CASE
-                WHEN s.status_pengerjaan = 'Dikerjakan' THEN 0
-                WHEN s.status_pengerjaan = 'Menunggu Persetujuan'
-                     AND COALESCE(s.persetujuan_pelanggan, '') NOT IN ('Ya', 'Tidak') THEN 2
-                ELSE 1
-            END,
+            CASE WHEN s.status_pengerjaan = 'Dikerjakan' THEN 0 ELSE 1 END,
             CASE WHEN s.jenis_layanan = 'Express' THEN 0 ELSE 1 END,
-            s.tanggal_masuk ASC, s.no_nota ASC
+            s.tanggal_masuk ASC NULLS LAST, s.no_nota ASC
     ");
   $stmtData->bindValue(':k', $id_karyawan, PDO::PARAM_INT);
   $stmtData->execute();
