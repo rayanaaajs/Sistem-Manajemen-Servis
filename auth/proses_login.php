@@ -102,6 +102,7 @@ try {
     $_SESSION['nama']           = $user['nama_karyawan'];
     $_SESSION['role']           = $role;                        // 'admin' | 'teknisi'
     $_SESSION['aktif_terakhir'] = time();
+    $_SESSION['session_ping_token'] = bin2hex(random_bytes(32));
     $_SESSION['csrf_token']     = bin2hex(random_bytes(32));    // token baru setelah login
     unset($_SESSION['auth_error'], $_SESSION['auth_success']);
 

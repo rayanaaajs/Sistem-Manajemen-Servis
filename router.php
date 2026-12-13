@@ -9,6 +9,7 @@ $routes = [
     '/login'                    => 'auth/login.php',
     '/proses-login'             => 'auth/proses_login.php',
     '/logout'                   => 'auth/logout.php',
+    '/session-ping'             => 'auth/session_ping.php',
     '/lupa-password'            => 'auth/lupa_password.php',
     '/proses-email'             => 'auth/proses_email.php',
     '/reset-password'           => 'auth/reset_password.php',

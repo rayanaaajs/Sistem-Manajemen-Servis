@@ -34,6 +34,12 @@ $base = '/';
 <script src="<?= $base ?>assets/js/app.js"></script>
 <script src="<?= $base ?>assets/js/admin.js"></script>
 <script src="<?= $base ?>assets/js/sparepart.js"></script>
+<?php if (isset($_SESSION['user_id']) && in_array(strtolower((string)($_SESSION['role'] ?? '')), ['admin', 'teknisi'], true)): ?>
+  <?php if (empty($_SESSION['session_ping_token'])) $_SESSION['session_ping_token'] = bin2hex(random_bytes(32)); ?>
+  <script src="<?= $base ?>assets/js/session.js" defer
+    data-token="<?= htmlspecialchars($_SESSION['session_ping_token'], ENT_QUOTES, 'UTF-8') ?>"
+    data-remaining="<?= sipasti_sisa_sesi() ?>"></script>
+<?php endif; ?>
 </body>
 
 </html>
