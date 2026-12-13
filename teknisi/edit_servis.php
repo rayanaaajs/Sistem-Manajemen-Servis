@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/koneksi.php';
+require_once __DIR__ . '/../includes/antrean_rules.php';
 
 if (strtolower((string) ($_SESSION['role'] ?? '')) !== 'teknisi') {
   http_response_code(403);
@@ -44,9 +45,11 @@ function snapshotPemeriksaanTeknisi(array $data): string
       'id_karyawan',
       'status_pengerjaan',
       'persetujuan_pelanggan',
+      'tanggal_masuk',
       'estimasi_pengambilan',
       'kondisi_awal_unit',
-      'catatan_cek_fisik'
+      'catatan_cek_fisik',
+      'tracking_terakhir'
     ] as $key
   ) {
     $nilai[$key] = isset($data[$key]) ? (string) $data[$key] : null;
@@ -73,7 +76,8 @@ if ($nota === '' || strlen($nota) > 10 || $idKaryawan <= 0) {
                 p.nama_pelanggan,
                 p.no_hp,
                 p.alamat,
-                k.nama_karyawan AS nama_teknisi
+                k.nama_karyawan AS nama_teknisi,
+                (SELECT COALESCE(MAX(t.id_tracking), 0) FROM public.tracking_servis t WHERE t.no_nota = s.no_nota) AS tracking_terakhir
             FROM servis AS s
             JOIN pelanggan AS p
                 ON p.id_pelanggan = s.id_pelanggan
@@ -211,7 +215,9 @@ if (
       $flash = ['tipe' => 'error', 'pesan' => 'Kondisi awal unit tidak valid.'];
     } elseif (preg_match('//u', $nilaiCatatanFisik) !== 1 || preg_match_all('/./us', $nilaiCatatanFisik) > 255 || str_contains($nilaiCatatanFisik, "\0")) {
       $flash = ['tipe' => 'error', 'pesan' => 'Catatan cek fisik maksimal 255 karakter dan harus berupa teks yang valid.'];
-    } elseif ($panjangKeterangan > 255) {
+    } elseif ($statusInput === 'Dibatalkan' && ($keteranganInput === '' || !preg_match('/\S/u', $keteranganInput))) {
+      $flash = ['tipe' => 'error', 'pesan' => 'Alasan pembatalan wajib diisi.'];
+    } elseif ($panjangKeterangan > 255 || preg_match('//u', $keteranganInput) !== 1 || str_contains($keteranganInput, "\0")) {
       $flash = [
         'tipe' => 'error',
         'pesan' => 'Keterangan maksimal 255 karakter.'
@@ -239,10 +245,12 @@ if (
                         s.id_karyawan,
                         s.status_pengerjaan,
                         s.persetujuan_pelanggan,
+                        s.tanggal_masuk,
                         s.estimasi_pengambilan,
                         s.kondisi_awal_unit,
                         s.catatan_cek_fisik,
-                        k.peran
+                        k.peran,
+                        (SELECT COALESCE(MAX(t.id_tracking), 0) FROM public.tracking_servis t WHERE t.no_nota = s.no_nota) AS tracking_terakhir
                     FROM servis AS s
                     JOIN karyawan AS k
                         ON k.id_karyawan = s.id_karyawan
@@ -276,12 +284,33 @@ if (
         if (!in_array($statusSebelumnya, ['Menunggu', 'Diterima', 'Menunggu Persetujuan', 'Dikerjakan'], true)) {
           throw new RuntimeException('Servis sudah berakhir. Pemeriksaan dan data servis terkunci.');
         }
+        // Validasi tanggal terhadap data terbaru yang sudah dikunci, bukan input klien.
+        if ($estimasiInput !== '') {
+          $tanggalMasuk = substr((string) ($dataTerkunci['tanggal_masuk'] ?? ''), 0, 10);
+          $masuk = DateTimeImmutable::createFromFormat('!Y-m-d', $tanggalMasuk);
+          if ($masuk === false || $masuk->format('Y-m-d') !== $tanggalMasuk) {
+            throw new RuntimeException('Tanggal masuk servis tidak valid. Hubungi admin.');
+          }
+          if ($estimasiInput < $tanggalMasuk) {
+            throw new RuntimeException('Tanggal estimasi tidak boleh sebelum tanggal masuk servis.');
+          }
+        }
+        if ($statusInput === 'Dibatalkan') {
+          $snapshotPemakaian = $_POST['snapshot_pemakaian'] ?? null;
+          $detailTerkunci = sipAmbilDetailSparepart($pdo, $nota);
+          if (!is_string($snapshotPemakaian) || !hash_equals(sipSnapshotSparepart($detailTerkunci), $snapshotPemakaian)) {
+            throw new RuntimeException('Pemakaian sparepart berubah. Muat ulang halaman dan periksa kembali sebelum membatalkan.');
+          }
+          if (($_POST['konfirmasi_sparepart'] ?? null) !== '1') {
+            throw new RuntimeException('Konfirmasi kondisi sparepart sebelum membatalkan servis.');
+          }
+        }
         $pemeriksaanBerubah = $nilaiKondisiAwal !== (string) $dataTerkunci['kondisi_awal_unit']
           || $nilaiCatatanFisik !== normalisasiCekFisik($dataTerkunci['catatan_cek_fisik']);
 
 
         // Keputusan pelanggan dan izin bongkar hanya dapat diubah oleh admin.
-        // Status serta riwayat ditangani oleh fn_update_status().
+        // Perubahan status ditangani fn_update_status(); catatan progres tidak mengubah status.
         if (
           $statusSebelumnya === 'Menunggu Persetujuan' &&
           $statusInput === 'Dikerjakan' &&
@@ -351,10 +380,18 @@ if (
           ]);
 
           $fnStatus->fetchColumn();
-        } elseif ($keteranganInput !== '') {
-          throw new RuntimeException(
-            'Keterangan hanya boleh diisi ketika status berubah.'
-          );
+        } elseif ($keteranganInput !== '' && preg_match('/\S/u', $keteranganInput) === 1) {
+          // Tambahkan catatan baru, tanpa UPDATE status atau memanggil function FIFO.
+          // Status aktif dan kepemilikan nota sudah diverifikasi di bawah lock.
+          $logProgres = $pdo->prepare("INSERT INTO public.tracking_servis
+            (no_nota, keterangan, waktu_update, status_pengerjaan, id_karyawan)
+            VALUES (:nota, :keterangan, NOW(), :status, :karyawan)");
+          $logProgres->execute([
+            'nota' => $nota,
+            'keterangan' => $keteranganInput,
+            'status' => $statusSebelumnya,
+            'karyawan' => $idKaryawan,
+          ]);
         }
 
         $pdo->commit();
@@ -365,7 +402,7 @@ if (
         ];
 
         header(
-          'Location: /teknisi/edit-servis?nota=' . urlencode($nota)
+          'Location: /teknisi/edit-servis?nota=' . urlencode($nota), true, 303
         );
         exit;
       } catch (Throwable $e) {
@@ -498,6 +535,7 @@ require_once __DIR__ . '/../includes/header.php';
       name="csrf_edit_servis"
       value="<?= e($_SESSION['csrf_edit_servis']) ?>">
     <input type="hidden" name="snapshot_pemeriksaan" value="<?= e($snapshotForm) ?>">
+    <input type="hidden" name="snapshot_pemakaian" value="<?= e(sipSnapshotSparepart($sparepartTerpakai)) ?>">
     <!-- GRID UTAMA -->
     <div class="grid grid-cols-1 gap-5 xl:grid-cols-3 xl:items-stretch">
       <!-- KOLOM 1: PELANGGAN DAN RIWAYAT -->
@@ -869,7 +907,7 @@ require_once __DIR__ . '/../includes/header.php';
               for="keterangan"
               class="mb-1.5 block text-sm font-bold text-blue-darker">
               Keterangan
-              <span class="text-xs font-normal text-gray-400">(Opsional)</span>
+              <span id="labelKeteranganStatus" class="text-xs font-normal text-gray-400">(Opsional)</span>
             </label>
             <textarea
               id="keterangan"
@@ -877,8 +915,15 @@ require_once __DIR__ . '/../includes/header.php';
               <?= $bisaUbahPemeriksaan ? '' : 'readonly' ?>
               maxlength="255"
               rows="2"
-              placeholder="Tambahkan keterangan perubahan status jika diperlukan..."
+              placeholder="Tambahkan keterangan progres servis..."
               class="w-full resize-none rounded-xl border border-[#B8B0A6] bg-white-light px-4 py-3 text-sm text-blue-darker focus:border-tosca-dark focus:outline-none"><?= e($nilaiKeterangan ?? '') ?></textarea>
+            <?php if ($bisaUbahPemeriksaan): ?>
+              <p class="mt-1.5 text-xs text-gray-500">Keterangan baru dapat disimpan tanpa mengubah status servis.</p>
+            <?php endif; ?>
+          </div>
+          <div id="peringatanPembatalan" hidden class="rounded-xl border border-danger p-3 text-sm text-blue-darker" style="margin-bottom:0">
+            <p class="mb-2 font-medium text-danger">Pembatalan bersifat final. Sparepart yang masih tercatat (<?= count($sparepartTerpakai) ?> detail, Rp <?= number_format($totalBiayaSparepart, 0, ',', '.') ?>) tetap mengurangi stok dan masuk tagihan. Hapus pemakaian terlebih dahulu hanya jika barang benar-benar dikembalikan ke stok.</p>
+            <label class="flex items-start gap-2 text-xs font-medium"><input type="checkbox" id="konfirmasiSparepartBatal" name="konfirmasi_sparepart" value="1" disabled> Saya memastikan pemakaian sparepart sudah sesuai kondisi fisik.</label>
           </div>
           <!-- ESTIMASI DAN STATUS -->
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -893,6 +938,7 @@ require_once __DIR__ . '/../includes/header.php';
                 name="estimasi_selesai"
                 <?= $bisaUbahPemeriksaan ? '' : 'readonly' ?>
                 type="date"
+                min="<?= e(substr((string) ($servis['tanggal_masuk'] ?? ''), 0, 10)) ?>"
                 value="<?= e(
                           $servis['estimasi_pengambilan']
                             ? substr(
@@ -1103,6 +1149,7 @@ require_once __DIR__ . '/../includes/header.php';
         id="pesanKonfirmasiStatus"
         class="mb-3 text-sm leading-relaxed text-gray-600">
       </p>
+      <p id="pesanStokKonfirmasi" hidden class="mb-3 text-sm font-medium text-danger">Sparepart yang masih tercatat tidak dikembalikan otomatis. Pastikan seluruh pengembalian sudah dilakukan.</p>
       <p class="mb-7 text-xs font-medium text-orange-dark">
         Pastikan status sudah benar. Perubahan tidak dapat dikembalikan ke status sebelumnya.
       </p>
@@ -1207,6 +1254,30 @@ require_once __DIR__ . '/../includes/header.php';
   }
 </style>
 <script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('formEditServis');
+    const status = document.getElementById('status_pengerjaan');
+    const reason = document.getElementById('keterangan');
+    if (!form || !status || !reason || status.disabled) return;
+    const warning = document.getElementById('peringatanPembatalan');
+    const confirm = document.getElementById('konfirmasiSparepartBatal');
+    const label = document.getElementById('labelKeteranganStatus');
+    const modalWarning = document.getElementById('pesanStokKonfirmasi');
+    function sync() {
+      const cancel = status.value === 'Dibatalkan' && status.value !== form.dataset.statusAwal;
+      warning.hidden = !cancel;
+      modalWarning.hidden = !cancel;
+      confirm.disabled = !cancel;
+      confirm.required = cancel;
+      if (!cancel) confirm.checked = false;
+      reason.required = cancel;
+      reason.setCustomValidity(cancel && !reason.value.trim() ? 'Alasan pembatalan wajib diisi.' : '');
+      label.textContent = cancel ? '(Wajib untuk pembatalan)' : '(Opsional)';
+    }
+    status.addEventListener('change', sync);
+    reason.addEventListener('input', sync);
+    sync();
+  });
   document.addEventListener("DOMContentLoaded", () => {
     const catatan = document.getElementById("catatanCekFisik");
     const panel = document.getElementById('cekFisikCepat');

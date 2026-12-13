@@ -1,13 +1,10 @@
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/koneksi.php';
-require_once __DIR__ . '/../includes/antrean_rules.php';
 if (strtolower((string) ($_SESSION['role'] ?? '')) !== 'admin') {
   http_response_code(403);
   exit('Akses ditolak.');
 }
-
-if (empty($_SESSION['csrf_hapus_antrean'])) $_SESSION['csrf_hapus_antrean'] = bin2hex(random_bytes(32));
 
 $page_title = 'Antrean';
 $active_menu = 'antrean';
@@ -77,71 +74,34 @@ function normalizeFilterStatus($status)
 }
 
 // ==============================================================================
-// AMBIL DATA ANTREAN AKTIF DENGAN URUTAN PRIORITAS:
-// 0 -> Selesai (belum Lunas atau belum Diambil)
-// 1 -> Menunggu Persetujuan
-// 2 -> Dikerjakan (Proses Servis / Dikerjakan)
-// 3 -> Diterima (Sedang Dicek / Diterima)
-// 4 -> Menunggu
-// (Status Dibatalkan & Selesai+Lunas+Sudah Diambil otomatis masuk ke Riwayat)
+// AMBIL DATA ANTREAN AKTIF DENGAN PRIORITAS LAYANAN + FIFO:
+// 1 -> Express, dari tanggal masuk paling awal
+// 2 -> Reguler, dari tanggal masuk paling awal
+// Nomor nota menjadi tie-breaker jika tanggal masuk sama.
+// Status terminal masuk Finalisasi, lalu Riwayat setelah kewajiban selesai.
 // ==============================================================================
 $daftar_antrean = [];
-$filter = is_string($_GET['filter'] ?? null) ? $_GET['filter'] : 'all';
-$filters = ['all', 'menunggu persetujuan', 'dikerjakan', 'diterima', 'menunggu', 'express', 'reguler'];
-if (!in_array($filter, $filters, true)) $filter = 'all';
-$cari = is_string($_GET['q'] ?? null) ? trim(substr($_GET['q'], 0, 100)) : '';
-$page = max(1, (int)filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT));
 $total_antrean = 0;
-$total_filtered = 0;
-$pages = 1;
 
-
+// Ambil seluruh antrean aktif satu kali; filter dan pagination di browser.
 try {
   $sql = "
         SELECT s.no_nota, s.jenis_barang, s.merek_dan_spesifikasi,
                s.tanggal_masuk, s.estimasi_pengambilan, s.status_pengerjaan,
-               s.jenis_layanan, s.biaya_jasa, s.jumlah_detail,
-               (SELECT COUNT(*) FROM tracking_servis t WHERE t.no_nota=s.no_nota) AS jumlah_tracking,
-               s.nama_pelanggan, s.nama_karyawan, s.status_pembayaran, s.status_pengambilan
+               s.jenis_layanan, s.nama_pelanggan, s.nama_karyawan
         FROM public.vw_ringkasan_servis s
     ";
-  $where = " WHERE s.kategori_transaksi = 'Antrean' ";
-  $from = 'FROM public.vw_ringkasan_servis s';
-  $total_antrean = (int)$pdo->query('SELECT COUNT(*) ' . $from . $where)->fetchColumn();
-  $args = [];
-  if ($filter !== 'all') {
-    $where .= in_array($filter, ['express', 'reguler'], true) ? ' AND LOWER(s.jenis_layanan) = :filter' : ' AND LOWER(s.status_pengerjaan) = :filter';
-    $args['filter'] = $filter;
-  }
-  if ($cari !== '') {
-    $where .= " AND CONCAT_WS(' ',s.no_nota,s.nama_pelanggan,s.jenis_barang,s.merek_dan_spesifikasi,s.nama_karyawan) ILIKE :cari";
-    $args['cari'] = '%' . $cari . '%';
-  }
-  $count = $pdo->prepare('SELECT COUNT(*) ' . $from . $where);
-  $count->execute($args);
-  $total_filtered = (int)$count->fetchColumn();
-  $pages = max(1, (int)ceil($total_filtered / 8));
-  $page = min($page, $pages);
-  $sql .= $where . "
+  $sql .= " WHERE s.kategori_transaksi = 'Antrean'
         ORDER BY 
-            CASE 
-                WHEN LOWER(TRIM(COALESCE(s.status_pengerjaan, ''))) = 'selesai' THEN 0
-                WHEN LOWER(TRIM(COALESCE(s.status_pengerjaan, ''))) = 'menunggu persetujuan' THEN 1
-                WHEN LOWER(TRIM(COALESCE(s.status_pengerjaan, ''))) IN ('dikerjakan', 'proses servis') THEN 2
-                WHEN LOWER(TRIM(COALESCE(s.status_pengerjaan, ''))) IN ('diterima', 'sedang dicek') THEN 3
-                ELSE 4
-            END ASC,
             CASE 
                 WHEN LOWER(TRIM(COALESCE(s.jenis_layanan, ''))) = 'express' THEN 0 
                 ELSE 1 
             END ASC,
             s.tanggal_masuk ASC, s.no_nota ASC
     ";
-  $stmt = $pdo->prepare($sql . " LIMIT 8 OFFSET :offset");
-  foreach ($args as $key => $value) $stmt->bindValue(':' . $key, $value, PDO::PARAM_STR);
-  $stmt->bindValue(':offset', ($page - 1) * 8, PDO::PARAM_INT);
-  $stmt->execute();
+  $stmt = $pdo->query($sql);
   $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+  $total_antrean = count($rows);
 
   foreach ($rows as $row) {
     $status_raw = $row['status_pengerjaan'] ?? 'Menunggu';
@@ -159,7 +119,6 @@ try {
       'pelanggan' => $row['nama_pelanggan'] ?? 'Pelanggan Umum',
       'perangkat' => $row['jenis_barang'] ?? '-',
       'merek' => $row['merek_dan_spesifikasi'] ?? '',
-      'boleh_hapus' => sipBolehHapus($row),
       'teknisi'   => $row['nama_karyawan'] ?? '-',
       'masuk'     => formatTanggalSingkat($row['tanggal_masuk']),
       'estimasi'  => formatTanggalSingkat($row['estimasi_pengambilan']),
@@ -220,7 +179,7 @@ try {
   <!-- Header Tabel & Info Jumlah -->
   <div class="flex flex-wrap items-center justify-between gap-2 mb-5">
     <h2 class="text-lg font-bold text-blue-darker tracking-tight">Daftar Servis Saat Ini</h2>
-    <span id="headerCountInfo" class="text-sm text-white-dark-hover font-medium"><?= count($daftar_antrean) ?> dari <?= $total_filtered ?> antrean</span>
+    <span id="headerCountInfo" class="text-sm text-white-dark-hover font-medium"><?= count($daftar_antrean) ?> dari <?= $total_antrean ?> antrean</span>
   </div>
 
   <!-- Tabel Responsif -->
@@ -295,20 +254,13 @@ try {
                 <a href="/admin/detail-antrean?nota=<?= urlencode($item['nota']) ?>" class="px-3.5 py-2 rounded-full bg-tosca-dark hover:bg-tosca-dark-hover text-white-light text-xs font-semibold transition">
                   Detail
                 </a>
-                <?php if ($item['boleh_hapus']): ?>
-                  <button type="button"
-                    onclick="bukaModalHapusAntrean(<?= htmlspecialchars(json_encode($item['nota']), ENT_QUOTES) ?>)"
-                    class="px-3.5 py-2 rounded-full border border-danger text-danger hover:bg-danger hover:text-white-light text-xs font-semibold transition cursor-pointer">
-                    Hapus
-                  </button>
-                <?php endif; ?>
               </div>
             </td>
           </tr>
         <?php endforeach; ?>
 
         <!-- Baris Kosong Jika Data Kosong / Filter Tidak Cocok -->
-        <tr id="emptyFilterRow" style="<?= $total_filtered === 0 ? '' : 'display: none;' ?>">
+        <tr id="emptyFilterRow" style="<?= $total_antrean === 0 ? '' : 'display: none;' ?>">
           <td colspan="9" class="py-10 text-center text-sm text-white-dark-hover">
             Belum ada data antrean servis yang sesuai.
           </td>
@@ -324,76 +276,27 @@ try {
   </div>
 </div>
 
-<!-- ==============================================================================
-           MODAL POP-UP KONFIRMASI HAPUS (Posisi Presisi Tengah Layar)
-           ============================================================================== -->
-<div id="modalHapusAntrean" onclick="if(event.target === this) tutupModalHapusAntrean()" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 99999; background-color: rgba(0, 0, 0, 0.4); backdrop-filter: blur(4px); align-items: center; justify-content: center; padding: 1rem;">
-  <div class="bg-white-light w-full max-w-sm rounded-3xl p-6 text-center shadow-2xl border border-gray-200">
-    <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-danger-light mb-5">
-      <svg class="h-8 w-8 text-danger" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-      </svg>
-    </div>
-
-    <h3 class="mb-2 text-xl font-bold text-blue-darker">Hapus Data?</h3>
-    <p class="mb-7 text-sm text-white-dark-hover leading-relaxed">
-      Data nota <span id="textNotaHapusAntrean" class="font-bold text-blue-darker"></span> akan dihapus permanen. Tindakan ini tidak bisa dibatalkan.
-    </p>
-
-    <form method="POST" action="/admin/hapus-antrean" class="flex items-center justify-center gap-3">
-      <input type="hidden" name="nota" id="inputNotaHapusAntrean">
-      <input type="hidden" name="csrf_hapus_antrean" value="<?= e($_SESSION['csrf_hapus_antrean']) ?>">
-      <button type="button" onclick="tutupModalHapusAntrean()" class="w-full rounded-full border border-gray-300 py-3 text-sm font-semibold text-blue-darker hover:bg-gray-50 transition cursor-pointer">
-        Batal
-      </button>
-      <button type="submit" id="btnConfirmHapusAntrean" class="w-full rounded-full bg-danger py-3 text-sm font-semibold text-white-light hover:bg-danger-dark transition cursor-pointer">
-        Ya, Hapus
-      </button>
-    </form>
-  </div>
-</div>
-
-<!-- JAVASCRIPT: Filter, Live Search, Pagination (8 Baris/Halaman) & Modal -->
+<!-- JAVASCRIPT: Filter, Live Search, Pagination (8 Baris/Halaman) -->
 <script>
   document.addEventListener("DOMContentLoaded", function() {
-    const filter = <?= json_encode($filter) ?>;
-    const q = <?= json_encode($cari, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
-    const page = <?= $page ?>,
-      pages = <?= $pages ?>,
-      total = <?= $total_filtered ?>;
-    const search = document.querySelector('input[placeholder*="Cari"], header input[type="text"], header input[type="search"]');
-    const go = (f, query, p = 1, focus = false) => {
-      const url = new URL(location.href);
-      if (focus) url.searchParams.set("focus", "1");
-      else url.searchParams.delete("focus");
-      url.searchParams.set('filter', f);
-      url.searchParams.set('q', query);
-      url.searchParams.set('page', p);
-      location.href = url.toString();
-    };
-    document.querySelectorAll('.filter-tab-btn').forEach(btn => {
-      btn.className = btn.dataset.filter === filter ? 'filter-tab-btn shrink-0 px-6 py-2.5 rounded-full bg-tosca-dark text-white-light text-xs font-semibold shadow-xs transition cursor-pointer whitespace-nowrap' : 'filter-tab-btn shrink-0 px-6 py-2.5 rounded-full bg-white-light text-white-darker border border-gray-200 text-xs font-medium hover:bg-white-light-hover transition cursor-pointer whitespace-nowrap';
-      btn.addEventListener('click', () => go(btn.dataset.filter, search?.value.trim() ?? q));
-    });
-    if (search) {
-      search.value = q;
-      if (new URL(location.href).searchParams.get("focus") === "1") {
-        search.focus();
-        search.setSelectionRange(q.length, q.length);
-      }
-      let timer;
-      search.addEventListener('input', () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => go(filter, search.value.trim(), 1, true), 400);
-      });
-      search.closest('form')?.addEventListener('submit', e => {
-        e.preventDefault();
-        clearTimeout(timer);
-        go(filter, search.value.trim());
-      });
-    }
-    document.getElementById('paginationInfo').textContent = total ? `Menampilkan ${(page-1)*8+1}-${Math.min(page*8,total)} dari ${total} antrean` : 'Menampilkan 0 antrean';
+    const PER_PAGE = 8;
+    const rows = Array.from(document.querySelectorAll('#tableBodyAntrean .row-antrean'));
+    const tabs = Array.from(document.querySelectorAll('#filterStatusGroupAntrean .filter-tab-btn'));
+    const search = document.getElementById('searchNotaInput');
+    const empty = document.getElementById('emptyFilterRow');
+    const info = document.getElementById('paginationInfo');
+    const headerCount = document.getElementById('headerCountInfo');
     const nav = document.getElementById('paginationButtons');
+    const activeClass = 'filter-tab-btn shrink-0 px-6 py-2.5 rounded-full bg-tosca-dark text-white-light text-xs font-semibold shadow-xs transition cursor-pointer whitespace-nowrap';
+    const inactiveClass = 'filter-tab-btn shrink-0 px-6 py-2.5 rounded-full bg-white-light text-white-darker border border-gray-200 text-xs font-medium hover:bg-white-light-hover transition cursor-pointer whitespace-nowrap';
+
+    // Tetap mendukung link lama yang memiliki parameter filter, q, dan page.
+    const params = new URLSearchParams(location.search);
+    let filter = tabs.some(btn => btn.dataset.filter === params.get('filter')) ? params.get('filter') : 'all';
+    let query = (params.get('q') || '').trim();
+    let page = Math.max(1, Number.parseInt(params.get('page'), 10) || 1);
+    if (search) search.value = query;
+
     const add = (label, p, disabled = false, active = false) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -401,25 +304,58 @@ try {
       b.disabled = disabled;
       b.className = active ? 'w-9 h-9 rounded-full bg-orange hover:bg-orange-hover text-white-light text-xs font-semibold shadow-xs transition cursor-pointer' : 'px-4 py-2 rounded-full bg-white-light text-white-darker border border-gray-200 hover:border-orange hover:text-orange text-xs font-medium transition cursor-pointer';
       if (disabled) b.classList.add('opacity-50', 'cursor-not-allowed');
-      b.addEventListener('click', () => go(filter, q, p));
+      if (active) b.setAttribute('aria-current', 'page');
+      b.addEventListener('click', () => { page = p; render(); });
       nav.appendChild(b);
     };
-    if (pages > 1) {
-      add('Sebelumnya', page - 1, page === 1);
-      for (let i = Math.max(1, page - 2); i <= Math.min(pages, page + 2); i++) add(i, i, false, i === page);
-      add('Selanjutnya', page + 1, page === pages);
+
+    function render() {
+      const keyword = query.toLocaleLowerCase('id-ID');
+      const filtered = rows.filter(row => {
+        const matchFilter = filter === 'all' ||
+          (['express', 'reguler'].includes(filter) ? row.dataset.layanan === filter : row.dataset.status === filter);
+        return matchFilter && (row.dataset.search || '').toLocaleLowerCase('id-ID').includes(keyword);
+      });
+      // Urutan SQL Express + FIFO dipertahankan; filter tidak mengurutkan ulang.
+      const total = filtered.length;
+      const pages = Math.max(1, Math.ceil(total / PER_PAGE));
+      page = Math.min(Math.max(1, page), pages);
+      const start = (page - 1) * PER_PAGE;
+      const end = Math.min(start + PER_PAGE, total);
+      const visible = new Set(filtered.slice(start, end));
+      rows.forEach(row => { row.style.display = visible.has(row) ? '' : 'none'; });
+      empty.style.display = total === 0 ? '' : 'none';
+      headerCount.textContent = `${visible.size} dari ${total} antrean`;
+      info.textContent = total ? `Menampilkan ${start + 1}-${end} dari ${total} antrean` : 'Menampilkan 0 antrean';
+      tabs.forEach(btn => {
+        const active = btn.dataset.filter === filter;
+        btn.className = active ? activeClass : inactiveClass;
+        btn.setAttribute('aria-pressed', String(active));
+      });
+      nav.replaceChildren();
+      if (pages > 1) {
+        add('Sebelumnya', page - 1, page === 1);
+        for (let i = Math.max(1, page - 2); i <= Math.min(pages, page + 2); i++) add(i, i, false, i === page);
+        add('Selanjutnya', page + 1, page === pages);
+      }
     }
+
+    tabs.forEach(btn => btn.addEventListener('click', () => {
+      filter = btn.dataset.filter;
+      page = 1;
+      render();
+    }));
+    if (search) {
+      const updateSearch = () => { query = search.value.trim(); page = 1; render(); };
+      search.addEventListener('input', updateSearch);
+      search.closest('form')?.addEventListener('submit', event => {
+        event.preventDefault();
+        updateSearch();
+      });
+    }
+    render();
   });
 
-  function bukaModalHapusAntrean(nota) {
-    document.getElementById('textNotaHapusAntrean').textContent = nota;
-    document.getElementById('inputNotaHapusAntrean').value = nota;
-    document.getElementById('modalHapusAntrean').style.display = 'flex';
-  }
-
-  function tutupModalHapusAntrean() {
-    document.getElementById('modalHapusAntrean').style.display = 'none';
-  }
 </script>
 
 <?php

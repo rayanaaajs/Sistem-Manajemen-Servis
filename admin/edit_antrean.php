@@ -55,12 +55,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $stmt = $pdo->prepare('SELECT status_pembayaran,status_pengambilan,tanggal_diambil FROM validasi WHERE no_nota=:nota FOR UPDATE');
     $stmt->execute(['nota' => $no_nota]);
     $old += $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
-    $stmt = $pdo->prepare('SELECT COALESCE(SUM(subtotal_harga),0) FROM detail_servis WHERE no_nota=:nota');
-    $stmt->execute(['nota' => $no_nota]);
-    $old['sparepart_total'] = (float)$stmt->fetchColumn();
+    $detailTerkunci = sipAmbilDetailSparepart($pdo, $no_nota);
+    $old['sparepart_total'] = (float)array_sum(array_column($detailTerkunci, 'subtotal_harga'));
+    $old['snapshot_sparepart'] = sipSnapshotSparepart($detailTerkunci);
     if (sipTutup($old)) throw new DomainException('Transaksi sudah masuk Riwayat dan tidak dapat diubah.');
     if (!hash_equals(sipSnapshot($old), sipPost('snapshot'))) throw new DomainException('Data telah berubah. Muat ulang halaman sebelum menyimpan.');
     if (sipPost('no_nota') !== $no_nota || sipPost('id_pelanggan') !== (string)$old['id_pelanggan']) throw new DomainException('Identitas nota atau pelanggan tidak valid.');
+    $aksi = sipPost('aksi', 'simpan');
+    if (!in_array($aksi, ['simpan', 'batalkan'], true)) throw new DomainException('Aksi tidak valid.');
+    if ($aksi === 'batalkan') {
+      if (!in_array($old['status_pengerjaan'], ['Menunggu', 'Diterima', 'Menunggu Persetujuan', 'Dikerjakan'], true)) throw new DomainException('Servis sudah berakhir atau status tidak valid.');
+      $alasan = sipPost('alasan_pembatalan');
+      if (preg_match('//u', $alasan) !== 1 || !preg_match('/\S/u', $alasan) || preg_match_all('/./us', $alasan) > 255 || str_contains($alasan, "\0")) throw new DomainException('Alasan pembatalan wajib diisi, maksimal 255 karakter.');
+      if (sipPost('konfirmasi_sparepart') !== '1') throw new DomainException('Konfirmasi kondisi sparepart sebelum membatalkan servis.');
+      $stmt = $pdo->prepare("SELECT public.fn_update_status(CAST(:nota AS varchar), 'Dibatalkan', CAST(:alasan AS varchar), CAST(:aktor AS integer))");
+      $stmt->execute(['nota' => $no_nota, 'alasan' => $alasan, 'aktor' => (int)$_SESSION['user_id']]);
+      $stmt->closeCursor();
+      $pdo->commit();
+      $_SESSION['flash_dashboard'] = ['tipe' => 'success', 'pesan' => 'Servis dibatalkan. Pemakaian sparepart tetap tercatat. Lanjutkan finalisasi.'];
+      header('Location: ' . $urlDashboard, true, 303);
+      exit;
+    }
     $terminal = sipTerminal($old);
     $bayarLama = sipLunas($old) ? 'Lunas' : 'Belum Lunas';
     $ambilLama = sipDiambil($old) ? 'Sudah Diambil' : 'Belum Diambil';
@@ -68,6 +83,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $ambil = sipPost('status_pengambilan', $ambilLama);
     $biaya = sipBiaya(sipPost('biaya_jasa', (string)(int)$old['biaya_jasa']));
     if (!in_array($bayar, ['Lunas', 'Belum Lunas'], true) || !in_array($ambil, ['Sudah Diambil', 'Belum Diambil'], true)) throw new DomainException('Status transaksi tidak valid.');
+    $urgentFinal = (float)$old['biaya_urgent'];
+    $kunciExpressLama = sipLunas($old) || sipDiambil($old);
+    $layananBiaya = $terminal ? (string)$old['jenis_layanan'] : sipPost('jenis_layanan', (string)$old['jenis_layanan']);
+    if ($kunciExpressLama) {
+      if (array_key_exists('biaya_urgent', $_POST) && sipBiayaExpress(sipPost('biaya_urgent')) != $urgentFinal) throw new DomainException('Biaya Express terkunci setelah lunas atau barang diambil.');
+    } else {
+      $urgentFinal = $layananBiaya === 'Express' ? sipBiayaExpress(sipPost('biaya_urgent')) : 0;
+    }
     if (sipLunas($old) && ($bayar !== 'Lunas' || $biaya != (float)$old['biaya_jasa'])) throw new DomainException('Pembayaran dan biaya yang sudah lunas tidak boleh diubah.');
     if (sipDiambil($old) && $ambil !== 'Sudah Diambil') throw new DomainException('Pengambilan yang tercatat tidak boleh dibatalkan.');
     if (!$terminal) {
@@ -83,20 +106,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       $izin = sipPost('persetujuan_bongkar');
       $layanan = sipPost('jenis_layanan', (string)$old['jenis_layanan']);
       $idTek = filter_var(sipPost('id_karyawan', (string)$old['id_karyawan']), FILTER_VALIDATE_INT);
-      $tglMasuk = sipTanggal(sipPost('tgl_masuk', substr($old['tanggal_masuk'], 0, 10)));
+      // Tanggal masuk bersifat tetap; gunakan data yang sudah dikunci di database.
+      $tglMasuk = sipTanggal(substr((string)$old['tanggal_masuk'], 0, 10));
       $estimasi = sipTanggal(sipPost('tgl_estimasi'));
       if (sipLength($nama) < 2 || $alamat === '' || $jenis === '' || $merek === '' || $keluhan === '') throw new DomainException('Data pelanggan dan perangkat wajib dilengkapi.');
-      if (!in_array($kondisi, ['Hidup', 'Mati', 'Blank'], true) || !in_array($izin, ['setuju', 'tidak_setuju'], true) || !in_array($layanan, ['Reguler', 'Express'], true) || !$idTek || $idTek < 1 || $estimasi < $tglMasuk) throw new DomainException('Data penanganan tidak valid.');
+      if (!in_array($kondisi, ['Hidup', 'Mati', 'Blank'], true) || !in_array($izin, ['setuju', 'tidak_setuju'], true) || !in_array($layanan, ['Reguler', 'Express'], true) || !$idTek || $idTek < 1) throw new DomainException('Data penanganan tidak valid.');
+      if ($estimasi < $tglMasuk) throw new DomainException('Tanggal estimasi tidak boleh sebelum tanggal masuk servis.');
       $ubahPenugasan = $old['status_pengerjaan'] === 'Menunggu' && !sipLunas($old);
-      if (!$ubahPenugasan && ($idTek != (int)$old['id_karyawan'] || $layanan !== $old['jenis_layanan'] || $tglMasuk !== substr($old['tanggal_masuk'], 0, 10))) throw new DomainException('Penugasan, layanan dan tanggal masuk terkunci setelah pengerjaan dimulai.');
+      if (!$ubahPenugasan && ($idTek != (int)$old['id_karyawan'] || $layanan !== $old['jenis_layanan'])) throw new DomainException('Penugasan dan layanan terkunci setelah pengerjaan dimulai.');
       sipTeknisi($pdo, $idTek, $idTek != (int)$old['id_karyawan'] || $ubahPenugasan);
       $stmt = $pdo->prepare('UPDATE pelanggan SET nama_pelanggan=:nama,no_hp=:hp,alamat=:alamat WHERE id_pelanggan=:id');
       $stmt->execute(['nama' => $nama, 'hp' => $hp, 'alamat' => $alamat, 'id' => $old['id_pelanggan']]);
-      $tanggalMasuk = $tglMasuk . ' ' . date('H:i:s', strtotime($old['tanggal_masuk']));
       $tanggalEstimasi = $estimasi . ' ' . (!empty($old['estimasi_pengambilan']) ? date('H:i:s', strtotime($old['estimasi_pengambilan'])) : '00:00:00');
-      $urgent = $layanan === $old['jenis_layanan'] ? (float)$old['biaya_urgent'] : ($layanan === 'Express' ? 50000 : 0);
-      $stmt = $pdo->prepare('UPDATE servis SET tanggal_masuk=:masuk, jenis_barang=:jenis,merek_dan_spesifikasi=:merek,kelengkapan_barang=:kelengkapan,kondisi_awal_unit=:kondisi,password_perangkat=:password,keluhan_kerusakan=:keluhan,catatan_cek_fisik=:catatan,persetujuan_bongkar=:izin,biaya_jasa=:biaya,id_karyawan=:teknisi,estimasi_pengambilan=:estimasi,jenis_layanan=:layanan,biaya_urgent=:urgent WHERE no_nota=:nota');
-      $stmt->execute(['masuk' => $tanggalMasuk, 'jenis' => $jenis, 'merek' => $merek, 'kelengkapan' => sipPost('kelengkapan'), 'kondisi' => $kondisi, 'password' => sipPost('password_perangkat'), 'keluhan' => $keluhan, 'catatan' => sipPost('catatan_cek_fisik'), 'izin' => sipIzinBongkar($pdo, $izin, (string)$old['persetujuan_bongkar']), 'biaya' => $biaya, 'teknisi' => $idTek, 'estimasi' => $tanggalEstimasi, 'layanan' => $layanan, 'urgent' => $urgent, 'nota' => $no_nota]);
+      $urgent = $urgentFinal;
+      $stmt = $pdo->prepare('UPDATE servis SET jenis_barang=:jenis,merek_dan_spesifikasi=:merek,kelengkapan_barang=:kelengkapan,kondisi_awal_unit=:kondisi,password_perangkat=:password,keluhan_kerusakan=:keluhan,catatan_cek_fisik=:catatan,persetujuan_bongkar=:izin,biaya_jasa=:biaya,id_karyawan=:teknisi,estimasi_pengambilan=:estimasi,jenis_layanan=:layanan,biaya_urgent=:urgent WHERE no_nota=:nota');
+      $stmt->execute(['jenis' => $jenis, 'merek' => $merek, 'kelengkapan' => sipPost('kelengkapan'), 'kondisi' => $kondisi, 'password' => sipPost('password_perangkat'), 'keluhan' => $keluhan, 'catatan' => sipPost('catatan_cek_fisik'), 'izin' => sipIzinBongkar($pdo, $izin, (string)$old['persetujuan_bongkar']), 'biaya' => $biaya, 'teknisi' => $idTek, 'estimasi' => $tanggalEstimasi, 'layanan' => $layanan, 'urgent' => $urgent, 'nota' => $no_nota]);
       // Pemeriksaan awal dapat dikoreksi Admin maupun teknisi yang ditugaskan.
       $catatanLama = str_replace(["\r\n", "\r"], "\n", (string) ($old['catatan_cek_fisik'] ?? ''));
       $catatanBaru = str_replace(["\r\n", "\r"], "\n", sipPost('catatan_cek_fisik'));
@@ -109,11 +133,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt->execute(['nota' => $no_nota, 'ket' => 'Estimasi pengambilan diubah menjadi ' . date('d M Y', strtotime($estimasi)) . '.', 'status' => $old['status_pengerjaan'], 'aktor' => (int)$_SESSION['user_id']]);
       }
     } else {
-      $total = $biaya + (float)$old['biaya_urgent'] + (float)$old['sparepart_total'];
+      $total = $biaya + $urgentFinal + (float)$old['sparepart_total'];
       $tanpaTagihan = $old['status_pengerjaan'] === 'Dibatalkan' && $total == 0;
       if ($ambil === 'Sudah Diambil' && $bayar !== 'Lunas' && !$tanpaTagihan) throw new DomainException('Barang hanya dapat diambil setelah tagihan dilunasi.');
-      $stmt = $pdo->prepare('UPDATE servis SET biaya_jasa=:biaya WHERE no_nota=:nota');
-      $stmt->execute(['biaya' => $biaya, 'nota' => $no_nota]);
+      $stmt = $pdo->prepare('UPDATE servis SET biaya_jasa=:biaya, biaya_urgent=:urgent WHERE no_nota=:nota');
+      $stmt->execute(['biaya' => $biaya, 'urgent' => $urgentFinal, 'nota' => $no_nota]);
       // Gunakan label belum bayar yang sudah ada pada skema aplikasi.
       $unpaid = 'Belum Dibayar';
       $def = $pdo->query("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.validasi'::regclass AND contype='c'")->fetchAll(PDO::FETCH_COLUMN);
@@ -130,7 +154,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     error_log('edit_antrean.php: ' . $e->getMessage());
     $formError = $e instanceof DomainException ? $e->getMessage() : 'Gagal memperbarui data servis. Silakan coba lagi.';
     $oldSnapshot = is_string($_POST['snapshot'] ?? null) ? $_POST['snapshot'] : '';
-    foreach (['pelanggan', 'nomor', 'alamat', 'jenis_barang', 'merek_spesifikasi', 'kelengkapan', 'kondisi_unit', 'password_perangkat', 'keluhan', 'catatan_cek_fisik', 'id_karyawan', 'tgl_masuk', 'tgl_estimasi', 'jenis_layanan', 'persetujuan_bongkar', 'biaya_jasa', 'status_pembayaran', 'status_pengambilan'] as $key) {
+    foreach (['pelanggan', 'nomor', 'alamat', 'jenis_barang', 'merek_spesifikasi', 'kelengkapan', 'kondisi_unit', 'password_perangkat', 'keluhan', 'catatan_cek_fisik', 'id_karyawan', 'tgl_estimasi', 'jenis_layanan', 'persetujuan_bongkar', 'biaya_jasa', 'biaya_urgent', 'status_pembayaran', 'status_pengambilan'] as $key) {
       if (is_string($_POST[$key] ?? null)) $oldInput[$key] = $_POST[$key];
     }
     http_response_code($e instanceof DomainException ? 422 : 500);
@@ -169,7 +193,7 @@ try {
   }
 
   $stmtSp = $pdo->prepare("
-        SELECT ds.jumlah_dipakai, ds.harga_satuan, ds.subtotal_harga, sp.nama_sparepart
+        SELECT ds.id_detail, ds.id_sparepart, ds.jumlah_dipakai, ds.harga_satuan, ds.subtotal_harga, sp.nama_sparepart
         FROM detail_servis ds
         LEFT JOIN sparepart sp ON ds.id_sparepart = sp.id_sparepart
         WHERE ds.no_nota = :nota
@@ -184,6 +208,7 @@ try {
     $namaSp = $sp['nama_sparepart'] ?? $sp['nama_barang'] ?? 'Sparepart';
 
     $daftar_sparepart_terpakai[] = [
+      'id_detail' => (int)$sp['id_detail'],
       'nama_sparepart' => $namaSp,
       'jumlah'         => $qty,
       'subtotal'       => $sub
@@ -192,6 +217,7 @@ try {
   }
 
   $data['sparepart_total'] = (float)$total_sparepart;
+  $data['snapshot_sparepart'] = sipSnapshotSparepart($rawSp);
   if (sipTutup($data)) {
     header('Location: /admin/detail-antrean?' . http_build_query(['nota' => $no_nota, 'from' => 'riwayat']), true, 303);
     exit;
@@ -260,6 +286,14 @@ $status_val         = $data['status_pengerjaan'] ?: 'Menunggu';
 $is_selesai = sipTerminal($data);
 $kunciPenugasan = $status_val !== 'Menunggu' || sipLunas($data);
 $kunciBiaya = sipLunas($data);
+$bisaKoreksiSparepart = sipBolehKoreksiSparepart($data);
+$koreksiSnapshot = $bisaKoreksiSparepart ? sipSnapshotKoreksi($data, $rawSp) : '';
+$flashKoreksi = $_SESSION['flash_koreksi_sparepart'] ?? null;
+unset($_SESSION['flash_koreksi_sparepart']);
+
+$bisaBatal = in_array($status_val, ['Menunggu', 'Diterima', 'Menunggu Persetujuan', 'Dikerjakan'], true);
+$kunciExpress = sipLunas($data) || sipDiambil($data);
+$bisaEditExpress = !$kunciExpress && $layanan_val === 'Express';
 if ($is_selesai) {
   $dariDashboard = true;
   $urlKembali = $urlDashboard;
@@ -293,6 +327,9 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
 };
 ?>
 
+<?php if ($flashKoreksi): ?>
+  <div role="alert" class="mb-5 rounded-2xl border border-gray-200 bg-white-light px-5 py-4 text-sm font-medium <?= ($flashKoreksi['tipe'] ?? '') === 'success' ? 'text-success-dark' : 'text-danger-dark' ?>"><?= e($flashKoreksi['pesan'] ?? '') ?></div>
+<?php endif; ?>
 <?php if ($formError !== ''): ?>
   <div role="alert" class="mb-5 rounded-2xl border border-gray-200 bg-white-light px-5 py-4 text-sm font-medium text-danger-dark"><?= e($formError) ?></div>
 <?php endif; ?>
@@ -303,7 +340,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     <span class="px-3.5 py-1 rounded-full bg-tosca-light text-tosca-dark text-sm font-bold"><?= e($data['no_nota']) ?></span>
   </div>
   <div class="flex items-center gap-2 text-xs font-medium text-white-dark-hover">
-    <span>Status Pengerjaan (Teknisi):</span>
+    <span>Status Pengerjaan:</span>
     <?= badgeStatus($status_tampil_edit) ?>
   </div>
 </div>
@@ -315,7 +352,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
     </svg>
     <span>
-      Servis telah berstatus <strong><?= e($status_val) ?></strong>. Data pelanggan, perangkat, dan penanganan dikunci—Anda hanya dapat mengubah <strong>Biaya Jasa Servis</strong>, <strong>Status Pembayaran</strong>, dan <strong>Status Pengambilan</strong>.
+      Servis telah berstatus <strong><?= e($status_val) ?></strong>. Data pelanggan, perangkat, dan penanganan dikunci—Anda hanya dapat mengubah <strong>Biaya Jasa Servis</strong><?= $bisaEditExpress ? ", <strong>Biaya Express</strong>" : "" ?>, <strong>Status Pembayaran</strong>, dan <strong>Status Pengambilan</strong><?= $bisaKoreksiSparepart ? ", serta <strong>tambah atau hapus pemakaian sparepart</strong> sebelum lunas dan diambil" : "" ?>.
     </span>
   </div>
 <?php endif; ?>
@@ -578,6 +615,19 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
             class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light-hover text-sm font-semibold text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition" />
         </div>
 
+        <?php if (!$kunciExpress): ?>
+          <div id="wrapperBiayaExpress" <?= $layanan_val === 'Express' ? '' : 'hidden' ?>>
+            <label for="inputBiayaExpress" class="block text-sm font-bold text-blue-darker mb-2">Biaya Layanan Express (Rp)</label>
+            <input type="text" inputmode="numeric" pattern="[0-9]{1,10}" maxlength="10"
+              name="biaya_urgent" id="inputBiayaExpress"
+              value="<?= $layanan_val === 'Express' ? $biaya_exp_val : '' ?>"
+              placeholder="Masukkan biaya Express"
+              <?= $layanan_val === 'Express' ? 'required' : 'disabled' ?>
+              class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light-hover text-sm font-semibold text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition" />
+            <p class="mt-1.5 text-xs text-white-dark-hover"><?= $status_val === 'Dibatalkan' ? 'Isi 0 jika biaya Express dibebaskan.' : 'Sesuai perangkat dan kesepakatan pelanggan.' ?></p>
+          </div>
+        <?php endif; ?>
+
         <div class="rounded-2xl bg-white-light-hover border border-white-hover p-4 space-y-2.5 text-sm">
           <div class="flex items-center justify-between">
             <span class="text-white-dark-hover font-medium">Biaya Layanan Express</span>
@@ -600,12 +650,21 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
               <?php foreach ($daftar_sparepart_terpakai as $sp): ?>
                 <div class="flex justify-between">
                   <span><?= e($sp['nama_sparepart']) ?> (x<?= (int)$sp['jumlah'] ?>)</span>
-                  <span>Rp <?= number_format((int)$sp['subtotal'], 0, ',', '.') ?></span>
+                  <div class="flex items-center gap-2">
+                    <span>Rp <?= number_format((int)$sp['subtotal'], 0, ',', '.') ?></span>
+                    <?php if ($bisaKoreksiSparepart): ?>
+                      <button type="button" data-koreksi-hapus="<?= (int)$sp['id_detail'] ?>" data-nama="<?= e($sp['nama_sparepart']) ?>" data-jumlah="<?= (int)$sp['jumlah'] ?>" class="text-danger font-semibold hover:underline cursor-pointer">Hapus</button>
+                    <?php endif; ?>
+                  </div>
                 </div>
               <?php endforeach; ?>
             </div>
           <?php endif; ?>
 
+          <?php if ($bisaKoreksiSparepart): ?>
+            <a href="<?= e(sipUrlFinalisasi($no_nota, $parameterDashboard, '/sparepart/pakai')) ?>" class="inline-block px-4 py-2 rounded-full border border-tosca-dark text-tosca-dark text-xs font-semibold hover:bg-tosca-dark hover:text-white-light transition">+ Tambah Sparepart</a>
+            <p class="text-xs text-white-dark-hover">Penambahan atau penghapusan sparepart langsung memperbarui stok dan total biaya. Perubahan formulir yang belum disimpan tidak ikut disimpan.</p>
+          <?php endif; ?>
           <div class="border-t border-white-hover pt-2.5 flex items-center justify-between">
             <span class="font-bold text-blue-darker">Total Biaya</span>
             <span id="displayTotalBiaya" class="text-base font-bold text-orange-active">
@@ -797,12 +856,11 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
           <label class="block text-sm font-bold text-blue-darker mb-2">Servis Masuk</label>
           <input
             type="date"
-            name="tgl_masuk"
             id="inputTglMasuk"
             value="<?= e($tgl_masuk_val) ?>"
-            required
-            <?= $kunciPenugasan ? 'readonly tabindex="-1"' : '' ?>
-            class="w-full px-4 py-3 rounded-2xl border text-sm font-medium transition <?= $kunciPenugasan ? 'border-white-hover bg-white-light-hover text-white-dark-hover cursor-not-allowed pointer-events-none' : 'border-white-active bg-white-light-hover text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 cursor-pointer' ?>" />
+            readonly
+            tabindex="-1"
+            class="w-full px-4 py-3 rounded-2xl border border-white-hover bg-white-light-hover text-sm font-medium text-white-dark-hover cursor-not-allowed pointer-events-none" />
         </div>
 
         <div>
@@ -812,6 +870,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
             name="tgl_estimasi"
             id="inputTglEstimasi"
             value="<?= e($tgl_estimasi_val) ?>"
+            min="<?= e($tgl_masuk_val) ?>"
             required
             <?= $lockedInputAttr ?>
             class="w-full px-4 py-3 rounded-2xl border text-sm font-medium transition <?= $is_selesai ? 'border-white-hover bg-white-light-hover text-white-dark-hover cursor-not-allowed pointer-events-none' : 'border-white-active bg-white-light-hover text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 cursor-pointer' ?>" />
@@ -900,7 +959,10 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
       </div>
     </div>
 
-    <div class="mt-10 pt-4 flex items-center justify-end gap-3.5">
+    <div class="mt-10 pt-4 flex flex-wrap items-center justify-end gap-3.5">
+      <?php if ($bisaBatal): ?>
+        <button type="button" id="btnBatalkanServis" class="px-8 py-3 rounded-full border border-danger text-danger hover:bg-danger hover:text-white-light text-sm font-semibold transition cursor-pointer">Batalkan Servis</button>
+      <?php endif; ?>
       <a
         href="<?= e($urlKembali) ?>"
         class="px-8 py-3 rounded-full border border-tosca-dark hover:bg-tosca-dark-hover text-tosca-dark hover:text-white-light text-sm font-semibold transition text-center cursor-pointer">
@@ -915,6 +977,87 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     </div>
   </div>
 </form>
+
+<?php if ($bisaKoreksiSparepart): ?>
+<div id="modalKoreksiHapus" role="dialog" aria-modal="true" aria-labelledby="judulKoreksiHapus" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.4);backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:1rem;">
+  <div class="bg-white-light w-full max-w-md rounded-3xl p-6 shadow-2xl border border-gray-200" style="max-height:90vh;overflow:auto">
+    <h3 id="judulKoreksiHapus" class="text-xl font-bold text-blue-darker mb-3">Hapus Pemakaian Sparepart?</h3>
+    <p class="text-sm text-white-dark-hover mb-3">Hapus <strong id="namaKoreksiHapus"></strong> dari nota? Stok akan dikembalikan dan tagihan berkurang. Perubahan form edit yang belum disimpan tidak ikut disimpan.</p>
+    <form action="/sparepart/hapus-pakai" method="POST" id="formKoreksiHapus">
+      <input type="hidden" name="nota" value="<?= e($no_nota) ?>">
+      <input type="hidden" name="id_detail" id="idKoreksiHapus">
+      <input type="hidden" name="csrf_admin_antrean" value="<?= e(sipCsrf()) ?>">
+      <input type="hidden" name="snapshot_koreksi" value="<?= e($koreksiSnapshot) ?>">
+      <?php foreach (sipParameterFinalisasi($parameterDashboard) as $key => $val): ?>
+        <input type="hidden" name="<?= e($key) ?>" value="<?= e($val) ?>">
+      <?php endforeach; ?>
+      <label class="flex items-start gap-2 text-sm text-blue-darker mt-3"><input type="checkbox" name="konfirmasi_koreksi" value="1" required> Sparepart sudah dikembalikan secara fisik dan layak masuk stok, atau pemakaian sebelumnya salah dicatat.</label>
+      <div class="flex gap-3 mt-6">
+        <button type="button" id="tutupKoreksiHapus" class="w-full rounded-full border border-gray-300 py-3 text-sm font-semibold text-blue-darker">Kembali</button>
+        <button type="submit" class="w-full rounded-full bg-danger hover:bg-danger-hover py-3 text-sm font-semibold text-white-light">Ya, Hapus</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+(() => {
+  const modal = document.getElementById('modalKoreksiHapus');
+  const form = document.getElementById('formKoreksiHapus');
+  let pemicu = null;
+  const close = () => { modal.style.display = 'none'; pemicu?.focus(); };
+  document.querySelectorAll('[data-koreksi-hapus]').forEach(btn => btn.addEventListener('click', () => {
+    pemicu = btn;
+    form.reset();
+    document.getElementById('idKoreksiHapus').value = btn.dataset.koreksiHapus;
+    document.getElementById('namaKoreksiHapus').textContent = btn.dataset.nama + ' (x' + btn.dataset.jumlah + ')';
+    modal.style.display = 'flex';
+    form.querySelector('[name=konfirmasi_koreksi]').focus();
+  }));
+  document.getElementById('tutupKoreksiHapus').addEventListener('click', close);
+  modal.addEventListener('click', e => { if (e.target === modal) close(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && modal.style.display === 'flex') close(); });
+})();
+</script>
+<?php endif; ?>
+
+<?php if ($bisaBatal): ?>
+<div id="modalBatalkanServis" role="dialog" aria-modal="true" aria-labelledby="judulBatalkanServis" onclick="if(event.target === this) this.style.display='none'" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.4);backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:1rem;">
+  <div class="bg-white-light w-full max-w-md rounded-3xl p-6 shadow-2xl border border-gray-200" style="max-height:90vh;overflow:auto">
+    <h3 id="judulBatalkanServis" class="text-xl font-bold text-blue-darker mb-3">Batalkan Servis?</h3>
+    <p class="text-sm text-white-dark-hover mb-3">Nota <?= e($no_nota) ?> akan masuk Finalisasi. Status tidak dapat dikembalikan. Perubahan form edit yang belum disimpan tidak ikut disimpan.</p>
+    <p class="text-sm font-medium text-danger mb-4">Sparepart yang masih tercatat (<?= count($daftar_sparepart_terpakai) ?> detail, Rp <?= number_format($total_sparepart, 0, ',', '.') ?>) tetap mengurangi stok dan masuk tagihan. Minta teknisi mengembalikan pemakaian yang layak dikembalikan sebelum membatalkan.</p>
+    <form method="POST" id="formBatalkanServis" action="<?= e('/admin/edit-antrean?' . http_build_query(['nota' => $data['no_nota']] + ($dariDashboard ? ['from' => 'dashboard'] + $parameterDashboard : []))) ?>">
+      <input type="hidden" name="aksi" value="batalkan">
+      <input type="hidden" name="csrf_admin_antrean" value="<?= e(sipCsrf()) ?>">
+      <input type="hidden" name="snapshot" value="<?= e(sipSnapshot($data)) ?>">
+      <input type="hidden" name="no_nota" value="<?= e($data['no_nota']) ?>">
+      <input type="hidden" name="id_pelanggan" value="<?= (int)$data['id_pelanggan'] ?>">
+      <label for="alasanPembatalan" class="block text-sm font-bold text-blue-darker mb-2">Alasan Pembatalan (Wajib)</label>
+      <textarea id="alasanPembatalan" name="alasan_pembatalan" required maxlength="255" rows="3" class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light-hover text-sm text-blue-darker" placeholder="Tuliskan alasan pembatalan..."></textarea>
+      <label class="flex items-start gap-2 text-sm text-blue-darker mt-3"><input type="checkbox" name="konfirmasi_sparepart" value="1" required> Saya memastikan pemakaian sparepart pada nota sudah sesuai kondisi fisik.</label>
+      <div class="flex gap-3 mt-6">
+        <button type="button" id="btnTutupBatalkan" class="w-full rounded-full border border-gray-300 py-3 text-sm font-semibold text-blue-darker">Kembali</button>
+        <button type="submit" class="w-full rounded-full bg-danger hover:bg-danger-hover py-3 text-sm font-semibold text-white-light">Ya, Batalkan</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+  (() => {
+    const modal = document.getElementById('modalBatalkanServis');
+    const open = document.getElementById('btnBatalkanServis');
+    const close = () => { modal.style.display = 'none'; open.focus(); };
+    open.addEventListener('click', () => { modal.style.display = 'flex'; document.getElementById('alasanPembatalan').focus(); });
+    document.getElementById('btnTutupBatalkan').addEventListener('click', close);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && modal.style.display === 'flex') close(); });
+    document.getElementById('formBatalkanServis').addEventListener('submit', e => {
+      const reason = document.getElementById('alasanPembatalan');
+      if (!reason.value.trim()) { e.preventDefault(); reason.focus(); alert('Alasan pembatalan wajib diisi.'); return; }
+      e.currentTarget.querySelector('button[type="submit"]').disabled = true;
+    });
+  })();
+</script>
+<?php endif; ?>
 
 <!-- ==============================================================================
            MODAL KONFIRMASI SIMPAN PERUBAHAN
@@ -978,7 +1121,6 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     const isSelesai = <?= $is_selesai ? 'true' : 'false' ?>;
     const dibatalkan = <?= $status_val === 'Dibatalkan' ? 'true' : 'false' ?>;
     const biayaExpressAwal = <?= (int)$biaya_exp_val ?>;
-    const layananAwal = <?= json_encode($layanan_val, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
 
     function formatRupiah(angka) {
       return "Rp " + (Number(angka) || 0).toLocaleString("id-ID");
@@ -996,6 +1138,17 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     const inputBiayaJasa = document.getElementById("inputBiayaJasa");
     const inputLayanan = document.getElementById("inputJenisLayanan");
     const displayBiayaExpress = document.getElementById("displayBiayaExpress");
+    const inputBiayaExpress = document.getElementById("inputBiayaExpress");
+    const wrapperBiayaExpress = document.getElementById("wrapperBiayaExpress");
+    const biayaExpressFinal = () => !inputBiayaExpress ? biayaExpressAwal : (inputLayanan.value === "Express" ? Number(inputBiayaExpress.value) || 0 : 0);
+    function sinkronBiayaExpress() {
+      if (!inputBiayaExpress) return;
+      const express = inputLayanan.value === "Express";
+      wrapperBiayaExpress.hidden = !express;
+      inputBiayaExpress.disabled = !express;
+      inputBiayaExpress.required = express;
+      if (!express) inputBiayaExpress.value = "";
+    }
     const displaySparepart = document.getElementById("displayBiayaSparepart");
     const displayTotalBiaya = document.getElementById("displayTotalBiaya");
 
@@ -1006,7 +1159,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     const statusBayar = document.getElementById("selectStatusPembayaran");
     const statusAmbil = document.getElementById("selectStatusPengambilan");
 
-    const bolehAmbil = () => isSelesai && (statusBayar.value === 'Lunas' || (dibatalkan && (Number(inputBiayaJasa.value) || 0) + biayaExpressAwal + (Number(displaySparepart.dataset.sparepart) || 0) === 0));
+    const bolehAmbil = () => isSelesai && (statusBayar.value === 'Lunas' || (dibatalkan && (Number(inputBiayaJasa.value) || 0) + biayaExpressFinal() + (Number(displaySparepart.dataset.sparepart) || 0) === 0));
 
     function sinkronStatusPengambilan(resetPilihan = false) {
       const opsiSudahDiambil = statusAmbil.querySelector('option[value="Sudah Diambil"]');
@@ -1048,6 +1201,11 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
         return false;
       }
 
+      if (inputBiayaExpress && !inputBiayaExpress.disabled && !/^[0-9]{1,10}$/.test(inputBiayaExpress.value)) {
+        alert("Biaya Express wajib diisi dengan angka bulat nonnegatif, maksimal 10 digit.");
+        inputBiayaExpress.focus();
+        return false;
+      }
       if (isSelesai) {
         return true;
       }
@@ -1129,9 +1287,8 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
 
     function hitungTotalBiaya() {
       const jasa = parseInt(inputBiayaJasa?.value || "0", 10) || 0;
-      const layanan = inputLayanan?.value || "Reguler";
-      const express = layanan === layananAwal ? biayaExpressAwal : (layanan === "Express" ? 50000 : 0);
-      const sparepart = parseInt(displaySparepart?.getAttribute("data-sparepart") || "0", 10) || 0;
+      const express = biayaExpressFinal();
+      const sparepart = Number(displaySparepart?.getAttribute("data-sparepart") || "0") || 0;
 
       if (displayBiayaExpress) displayBiayaExpress.textContent = formatRupiah(express);
       if (displayTotalBiaya) displayTotalBiaya.textContent = formatRupiah(jasa + express + sparepart);
@@ -1143,6 +1300,8 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
         sinkronStatusPengambilan(true);
       });
     }
+
+    inputBiayaExpress?.addEventListener("input", () => { hitungTotalBiaya(); sinkronStatusPengambilan(true); });
 
     const togglePasswordBtn = document.getElementById("togglePasswordBtn");
     const passwordInput = document.getElementById("passwordPerangkat");
@@ -1190,6 +1349,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
           });
           this.className = "layanan-btn py-3 px-4 rounded-2xl bg-tosca-dark text-white-light text-sm font-semibold shadow-xs transition text-center cursor-pointer";
           if (inputLayanan) inputLayanan.value = this.getAttribute("data-val");
+          sinkronBiayaExpress();
           hitungTotalBiaya();
         });
       });
@@ -1234,6 +1394,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
       }
     });
     updateAvatar();
+    sinkronBiayaExpress();
     hitungTotalBiaya();
     sinkronStatusPengambilan();
     if (<?= json_encode(str_contains($formError, 'WhatsApp')) ?>) inputNomorEdit?.focus();
@@ -1442,6 +1603,7 @@ $status_tampil_edit = match (strtolower(trim($status_val))) {
     syncCek();
   });
 </script>
+
 
 <?php
 require_once __DIR__ . '/../includes/footer.php';

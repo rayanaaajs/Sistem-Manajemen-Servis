@@ -74,7 +74,7 @@ function sipLock(PDO $pdo): void
 }
 function sipSnapshot(array $s): string
 {
-    $keys = ['no_nota', 'status_pengerjaan', 'persetujuan_pelanggan', 'id_pelanggan', 'id_karyawan', 'tanggal_masuk', 'estimasi_pengambilan', 'jenis_layanan', 'biaya_jasa', 'biaya_urgent', 'status_pembayaran', 'status_pengambilan', 'tanggal_diambil', 'jenis_barang', 'merek_dan_spesifikasi', 'kelengkapan_barang', 'kondisi_awal_unit', 'password_perangkat', 'keluhan_kerusakan', 'catatan_cek_fisik', 'persetujuan_bongkar', 'nama_pelanggan', 'no_hp', 'alamat'];
+    $keys = ['no_nota', 'status_pengerjaan', 'persetujuan_pelanggan', 'id_pelanggan', 'id_karyawan', 'tanggal_masuk', 'estimasi_pengambilan', 'jenis_layanan', 'biaya_jasa', 'biaya_urgent', 'status_pembayaran', 'status_pengambilan', 'tanggal_diambil', 'jenis_barang', 'merek_dan_spesifikasi', 'kelengkapan_barang', 'kondisi_awal_unit', 'password_perangkat', 'keluhan_kerusakan', 'catatan_cek_fisik', 'persetujuan_bongkar', 'nama_pelanggan', 'no_hp', 'alamat', 'snapshot_sparepart'];
     $values = [];
     foreach ($keys as $k) $values[$k] = $s[$k] ?? null;
     return hash_hmac('sha256', serialize($values), sipCsrf());
@@ -94,11 +94,16 @@ function sipBiaya(string $value): int
     if (!preg_match('/^[0-9]{1,10}$/D', $value)) throw new DomainException('Biaya jasa harus angka bulat nonnegatif, maksimal 10 digit.');
     return (int) $value;
 }
+// Biaya tambahan layanan dalam rupiah bulat, sesuai NUMERIC(12,2).
+function sipBiayaExpress(string $value): int
+{
+    if (!preg_match('/^[0-9]{1,10}$/D', $value)) throw new DomainException('Biaya Express wajib diisi dengan angka bulat nonnegatif, maksimal 10 digit.');
+    return (int) $value;
+}
 function sipBolehHapus(array $s): bool
 {
-    return ($s['status_pengerjaan'] ?? '') === 'Menunggu' && !sipLunas($s) && !sipDiambil($s)
-        && (float) ($s['biaya_jasa'] ?? 0) == 0.0 && (int) ($s['jumlah_detail'] ?? 0) === 0
-        && (int) ($s['jumlah_tracking'] ?? 0) <= 1;
+    // Kompatibilitas fail-closed untuk pemanggil lama. Nota tidak boleh dihapus.
+    return false;
 }
 
 function sipIzinBongkar(PDO $pdo, string $izin, string $sebelumnya = ''): string
@@ -113,4 +118,64 @@ function sipIzinBongkar(PDO $pdo, string $izin, string $sebelumnya = ''): string
         }
     }
     return $tolak ? 'Tidak' : 'Ya';
+}
+
+// Fingerprint detail pemakaian: perubahan ID, jumlah atau harga mewajibkan muat ulang.
+// Nama master sparepart tidak memengaruhi transaksi historis.
+function sipSnapshotSparepart(array $rows): string
+{
+    $detail = [];
+    foreach ($rows as $r) {
+        $detail[(int)$r['id_detail']] = [(int)$r['id_sparepart'], (int)$r['jumlah_dipakai'], (string)$r['harga_satuan'], (string)$r['subtotal_harga']];
+    }
+    ksort($detail, SORT_NUMERIC);
+    return hash('sha256', serialize($detail));
+}
+function sipAmbilDetailSparepart(PDO $pdo, string $nota): array
+{
+    $stmt = $pdo->prepare('SELECT id_detail,id_sparepart,jumlah_dipakai,harga_satuan,subtotal_harga FROM public.detail_servis WHERE no_nota=:nota ORDER BY id_detail');
+    $stmt->execute(['nota' => $nota]);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+// Koreksi pemakaian oleh Admin hanya pada Finalisasi yang belum lunas/diambil.
+function sipBolehKoreksiSparepart(array $s): bool
+{
+    return sipTerminal($s) && !sipLunas($s) && !sipDiambil($s);
+}
+function sipSnapshotKoreksi(array $s, array $detail): string
+{
+    $nilai = [];
+    foreach (['no_nota','status_pengerjaan','status_pembayaran','status_pengambilan','biaya_jasa','biaya_urgent'] as $key) {
+        $nilai[$key] = isset($s[$key]) ? (string)$s[$key] : null;
+    }
+    $nilai['detail'] = sipSnapshotSparepart($detail);
+    return hash_hmac('sha256', serialize($nilai), sipCsrf());
+}
+function sipDataKoreksi(PDO $pdo, string $nota): ?array
+{
+    $stmt = $pdo->prepare('SELECT s.no_nota,s.status_pengerjaan,s.biaya_jasa,s.biaya_urgent,v.status_pembayaran,v.status_pengambilan FROM public.servis s LEFT JOIN public.validasi v ON v.no_nota=s.no_nota WHERE s.no_nota=:nota');
+    $stmt->execute(['nota'=>$nota]);
+    return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+function sipVerifikasiKoreksi(PDO $pdo, string $nota): void
+{
+    // Pemanggil sudah membuka transaksi. Lock yang sama dengan finalisasi/FIFO.
+    sipLock($pdo);
+    $data = sipDataKoreksi($pdo, $nota);
+    if (!$data || !sipBolehKoreksiSparepart($data)) throw new DomainException('Koreksi hanya untuk Finalisasi yang belum lunas dan belum diambil.');
+    if (!hash_equals(sipSnapshotKoreksi($data, sipAmbilDetailSparepart($pdo, $nota)), sipPost('snapshot_koreksi'))) throw new DomainException('Data nota berubah. Muat ulang halaman sebelum melakukan koreksi.');
+    if (sipPost('konfirmasi_koreksi') !== '1') throw new DomainException('Konfirmasi kondisi fisik dan pencatatan sparepart wajib diisi.');
+}
+function sipParameterFinalisasi(array $source): array
+{
+    $params = ['from'=>'dashboard'];
+    foreach (['range','start_date','end_date'] as $key) {
+        if (is_string($source[$key] ?? null) && strlen($source[$key]) <= 40) $params[$key] = $source[$key];
+    }
+    return $params;
+}
+function sipUrlFinalisasi(string $nota, array $source, string $path = '/admin/edit-antrean'): string
+{
+    return $path . '?' . http_build_query(['nota'=>$nota] + sipParameterFinalisasi($source));
 }

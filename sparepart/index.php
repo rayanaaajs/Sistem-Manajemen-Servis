@@ -28,7 +28,11 @@ if (!function_exists('validasiInputSparepartAjax')) {
   function validasiInputSparepartAjax(array $post): array
   {
     $nama = trim(is_string($post['nama'] ?? null) ? $post['nama'] : '');
-    $tipe = trim(preg_replace('/\s+/u', ' ', is_string($post['tipe'] ?? null) ? $post['tipe'] : ''));
+    $tipe = $post['id_tipe'] ?? null;
+    if (!is_string($tipe)) {
+      throw new InvalidArgumentException('Pilihan tipe tidak valid. Muat ulang formulir.');
+    }
+    $tipe = trim($tipe);
     $stokRaw = trim(is_string($post['stok'] ?? null) ? $post['stok'] : '');
     $hargaRaw = trim(is_string($post['harga'] ?? null) ? $post['harga'] : '');
 
@@ -36,8 +40,8 @@ if (!function_exists('validasiInputSparepartAjax')) {
       throw new InvalidArgumentException('Nama sparepart wajib diisi (maksimal 100 karakter).');
     }
 
-    if ($tipe !== '' && (function_exists('mb_strlen') ? mb_strlen($tipe) : strlen($tipe)) > 100) {
-      throw new InvalidArgumentException('Tipe sparepart maksimal 100 karakter.');
+    if ($tipe !== '' && filter_var($tipe, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 2147483647]]) === false) {
+      throw new InvalidArgumentException('Pilih tipe sparepart yang tersedia.');
     }
 
     if (!preg_match('/^\d{1,10}$/D', $stokRaw) || (float) $stokRaw > 2147483647) {
@@ -70,53 +74,70 @@ if (!function_exists('validasiInputSparepartAjax')) {
 }
 
 if (!function_exists('resolveTipeSparepartAjax')) {
-  function resolveTipeSparepartAjax(PDO $pdo, string $namaTipe): ?array
+  function resolveTipeSparepartAjax(PDO $pdo, string $idTipe): ?array
   {
-    if ($namaTipe === '') {
+    if ($idTipe === '') {
       return null;
     }
 
+    // Hanya pilih tipe terdaftar. Lock ini juga melindungi dari penghapusan
+    // tipe ketika transaksi tambah/edit sparepart masih berlangsung.
     $cek = $pdo->prepare("
       SELECT id_tipe, nama_tipe
       FROM public.tipe_sparepart
-      WHERE LOWER(BTRIM(nama_tipe)) = LOWER(:nama_tipe)
-      LIMIT 1
+      WHERE id_tipe = :id
+      FOR KEY SHARE
     ");
-    $cek->execute(['nama_tipe' => $namaTipe]);
+    $cek->execute(['id' => (int) $idTipe]);
     $existing = $cek->fetch(PDO::FETCH_ASSOC);
+    if (!$existing) {
+      throw new InvalidArgumentException('Tipe tidak ditemukan. Muat ulang halaman dan pilih tipe yang tersedia.');
+    }
+    return [
+      'id_tipe' => (int) $existing['id_tipe'],
+      'nama_tipe' => (string) $existing['nama_tipe'],
+    ];
+  }
+}
 
-    if ($existing) {
-      return [
-        'id_tipe' => (int) $existing['id_tipe'],
-        'nama_tipe' => (string) $existing['nama_tipe'],
-      ];
+// Pembuatan tipe hanya dilakukan jika Admin memilih mode "Tambah tipe baru".
+// Dipanggil di dalam transaksi tambah/edit sparepart yang sudah berjalan.
+if (!function_exists('resolveTipeFormSparepartAjax')) {
+  function resolveTipeFormSparepartAjax(PDO $pdo, string $idTipe, array $post): ?array
+  {
+    $mode = $post['tipe_mode'] ?? 'pilih';
+    if ($mode === 'pilih') {
+      return resolveTipeSparepartAjax($pdo, $idTipe);
+    }
+    if ($mode !== 'baru' || $idTipe !== '') {
+      throw new InvalidArgumentException('Pilihan mode tipe tidak valid.');
     }
 
-    try {
-      $ins = $pdo->prepare("
-        INSERT INTO public.tipe_sparepart (nama_tipe)
-        VALUES (:nama_tipe)
-        RETURNING id_tipe, nama_tipe
-      ");
-      $ins->execute(['nama_tipe' => $namaTipe]);
-      $inserted = $ins->fetch(PDO::FETCH_ASSOC);
-      return [
-        'id_tipe' => (int) $inserted['id_tipe'],
-        'nama_tipe' => (string) $inserted['nama_tipe'],
-      ];
-    } catch (PDOException $e) {
-      if ($e->getCode() === '23505') {
-        $cek->execute(['nama_tipe' => $namaTipe]);
-        $retry = $cek->fetch(PDO::FETCH_ASSOC);
-        if ($retry) {
-          return [
-            'id_tipe' => (int) $retry['id_tipe'],
-            'nama_tipe' => (string) $retry['nama_tipe'],
-          ];
-        }
-      }
-      throw $e;
+    $raw = $post['nama_tipe_baru'] ?? null;
+    $nama = is_string($raw) ? trim($raw, ' ') : '';
+    // Aturan sama seperti menu master Tipe Sparepart.
+    if (!preg_match('/\A[\p{L}\p{N} .-]{1,100}\z/u', $nama)
+        || !preg_match('/[\p{L}\p{N}]/u', $nama)) {
+      throw new InvalidArgumentException('Nama tipe maksimal 100 karakter, harus mengandung huruf atau angka, dan hanya boleh memakai huruf, angka, spasi, titik, serta tanda hubung.');
     }
+
+    // Unique index LOWER(BTRIM(nama_tipe)) mencegah duplikasi, termasuk
+    // ketika dua Admin membuat tipe yang sama secara bersamaan.
+    $stmt = $pdo->prepare("
+      INSERT INTO public.tipe_sparepart (nama_tipe)
+      VALUES (:nama)
+      ON CONFLICT (LOWER(BTRIM(nama_tipe))) DO NOTHING
+      RETURNING id_tipe, nama_tipe
+    ");
+    $stmt->execute(['nama' => $nama]);
+    $created = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$created) {
+      throw new InvalidArgumentException('Nama tipe sudah terdaftar. Pilih tipe yang tersedia.');
+    }
+    return [
+      'id_tipe' => (int) $created['id_tipe'],
+      'nama_tipe' => (string) $created['nama_tipe'],
+    ];
   }
 }
 
@@ -158,7 +179,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
       [$nama, $tipe, $stok, $harga] = validasiInputSparepartAjax($_POST);
 
       $pdo->beginTransaction();
-      $resolvedTipe = resolveTipeSparepartAjax($pdo, $tipe);
+      $resolvedTipe = resolveTipeFormSparepartAjax($pdo, $tipe, $_POST);
       $idTipe = $resolvedTipe['id_tipe'] ?? null;
 
       $stmt = $pdo->prepare("
@@ -218,7 +239,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
       [$nama, $tipe, $stok, $harga] = validasiInputSparepartAjax($_POST);
 
       $pdo->beginTransaction();
-      $resolvedTipe = resolveTipeSparepartAjax($pdo, $tipe);
+      $resolvedTipe = resolveTipeFormSparepartAjax($pdo, $tipe, $_POST);
       $idTipe = $resolvedTipe['id_tipe'] ?? null;
 
       $stmt = $pdo->prepare("
@@ -321,13 +342,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
     }
 
     throw new InvalidArgumentException('Aksi tidak dikenali.');
-  } catch (InvalidArgumentException | RuntimeException $e) {
-    if ($pdo->inTransaction()) {
-      $pdo->rollBack();
-    }
-    http_response_code(422);
-    echo json_encode(['success' => false, 'message' => $e->getMessage()], $flags);
-    exit;
   } catch (PDOException $e) {
     if ($pdo->inTransaction()) {
       $pdo->rollBack();
@@ -335,6 +349,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
     error_log('sparepart/index.php (ajax ' . $action . '): ' . $e->getMessage());
     http_response_code(500);
     echo json_encode(['success' => false, 'message' => 'Terjadi kesalahan database. Periksa data dan coba lagi.'], $flags);
+    exit;
+  } catch (InvalidArgumentException | RuntimeException $e) {
+    if ($pdo->inTransaction()) {
+      $pdo->rollBack();
+    }
+    http_response_code(422);
+    $result = ['success' => false, 'message' => $e->getMessage()];
+    if ($e->getMessage() === 'Nama tipe sudah terdaftar. Pilih tipe yang tersedia.') {
+      try {
+        $result['tipe_list'] = ambilDaftarTipeSparepart($pdo);
+      } catch (PDOException $readError) {
+        error_log('sparepart/index.php (refresh tipe): ' . $readError->getMessage());
+      }
+    }
+    echo json_encode($result, $flags);
     exit;
   }
 }
@@ -648,7 +677,7 @@ require_once __DIR__ . '/../includes/header.php';
        ============================================================================== -->
   <div id="modalFormSparepart" class="fixed inset-0 z-100 hidden items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="judulModalFormSparepart">
     <div id="backdropFormSparepart" class="absolute inset-0 bg-black/40 backdrop-blur-sm"></div>
-    <div class="relative w-full max-w-lg rounded-3xl bg-white-light p-6 sm:p-8 shadow-2xl border border-gray-200 max-h-[90vh] overflow-y-auto">
+    <div class="relative w-full max-w-lg rounded-3xl bg-white-light p-6 sm:p-8 shadow-2xl border border-gray-200 max-h-[90vh] overflow-y-auto" style="max-height:90vh;overflow-y:auto">
       <div class="flex items-center justify-between gap-3 mb-5">
         <h3 id="judulModalFormSparepart" class="text-xl font-bold text-blue-darker tracking-tight">Tambah Sparepart</h3>
         <button type="button" id="btnCloseModalFormSparepart" aria-label="Tutup modal" class="rounded-full p-2 text-gray-500 hover:bg-white-hover hover:text-blue-darker transition cursor-pointer">
@@ -677,30 +706,36 @@ require_once __DIR__ . '/../includes/header.php';
             class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition">
         </div>
 
-        <!-- Tipe Sparepart (Reusable Picker + Ketik Baru) -->
+        <!-- Tipe Sparepart: pilih tipe terdaftar atau buat tipe baru secara eksplisit -->
         <div>
           <div class="flex items-center justify-between gap-2 mb-1.5">
             <label for="modalTipeSparepart" class="block text-sm font-bold text-blue-darker">
               Tipe <span class="text-xs font-normal text-white-dark-hover">(opsional)</span>
             </label>
-            <span id="modalBadgeTipeTerdaftar" class="hidden px-2.5 py-0.5 rounded-full bg-success-light text-success-dark text-[11px] font-semibold">
-              Tipe Tersedia
-            </span>
-            <span id="modalBadgeTipeBaru" class="hidden px-2.5 py-0.5 rounded-full bg-orange-light text-orange-dark text-[11px] font-semibold">
-              Tipe Baru
-            </span>
+            <button type="button" id="btnModeTipeBaru" aria-expanded="false" aria-controls="panelTipeBaru"
+              class="text-xs font-semibold text-tosca-dark cursor-pointer" style="white-space:nowrap">+ Tipe Baru</button>
           </div>
-
           <input type="hidden" name="id_tipe" id="modalIdTipeSparepart" value="">
-          <input type="text"
-            name="tipe"
-            id="modalTipeSparepart"
-            maxlength="100"
-            autocomplete="off"
-            placeholder="Pilih atau ketik tipe (misal: Type C, Lubang Kecil)"
-            class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition">
-
-          <div id="modalSaranTipeSparepart" hidden class="mt-2 rounded-2xl border border-white-active bg-white-light-hover max-h-40 overflow-y-auto p-1" aria-label="Saran tipe sparepart"></div>
+          <input type="hidden" name="tipe_mode" id="modalModeTipe" value="pilih">
+          <div id="panelPilihTipe">
+          <button type="button" id="modalTipeSparepart" aria-expanded="false" aria-controls="modalSaranTipeSparepart"
+            class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition flex items-center justify-between gap-2 cursor-pointer">
+            <span id="modalLabelTipeSparepart" class="text-left" style="overflow-wrap:anywhere">Tanpa tipe</span>
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div id="modalSaranTipeSparepart" hidden class="mt-2 rounded-2xl border border-white-active bg-white-light-hover p-1">
+            <input type="search" id="modalCariTipeSparepart" autocomplete="off" placeholder="Cari tipe sparepart..." aria-label="Cari tipe sparepart"
+              class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker focus:outline-none focus:border-tosca-dark transition">
+            <div id="modalOpsiTipeSparepart" class="max-h-40 overflow-y-auto" style="max-height:10rem;overflow-y:auto" aria-label="Pilihan tipe sparepart"></div>
+          </div>
+          <p class="mt-2 text-xs text-white-dark-hover">Pilih tipe yang tersedia atau klik + Tipe Baru.</p>
+          </div>
+          <div id="panelTipeBaru" hidden>
+            <label for="modalNamaTipeBaru" class="block text-xs font-semibold text-blue-darker mb-1.5">Nama Tipe Baru</label>
+            <input type="text" name="nama_tipe_baru" id="modalNamaTipeBaru" disabled maxlength="100" placeholder="Contoh: USB Type-C"
+              class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition">
+            <p class="mt-2 text-xs text-white-dark-hover">Huruf, angka, spasi, titik, dan tanda hubung. Tipe baru disimpan bersama sparepart dan otomatis masuk ke menu Tipe Sparepart.</p>
+          </div>
         </div>
 
         <!-- Stok & Harga Satuan -->
@@ -1093,8 +1128,14 @@ require_once __DIR__ . '/../includes/header.php';
     const modalIdTipe = document.getElementById("modalIdTipeSparepart");
     const modalTipe = document.getElementById("modalTipeSparepart");
     const modalSaranTipe = document.getElementById("modalSaranTipeSparepart");
-    const badgeTipeTerdaftar = document.getElementById("modalBadgeTipeTerdaftar");
-    const badgeTipeBaru = document.getElementById("modalBadgeTipeBaru");
+    const modalLabelTipe = document.getElementById("modalLabelTipeSparepart");
+    const modalCariTipe = document.getElementById("modalCariTipeSparepart");
+    const modalOpsiTipe = document.getElementById("modalOpsiTipeSparepart");
+    const modalModeTipe = document.getElementById("modalModeTipe");
+    const btnModeTipeBaru = document.getElementById("btnModeTipeBaru");
+    const panelPilihTipe = document.getElementById("panelPilihTipe");
+    const panelTipeBaru = document.getElementById("panelTipeBaru");
+    const modalNamaTipeBaru = document.getElementById("modalNamaTipeBaru");
     const modalStok = document.getElementById("modalStokSparepart");
     const modalHarga = document.getElementById("modalHargaSparepart");
     const modalStatusBadge = document.getElementById("modalStatusBadge");
@@ -1120,54 +1161,77 @@ require_once __DIR__ . '/../includes/header.php';
       modalStatusBadge.textContent = status;
     };
 
-    const syncStatusTipeModal = () => {
-      if (!modalTipe) return;
-      const nilai = modalTipe.value.trim();
-      if (nilai === "") {
-        modalIdTipe.value = "";
-        badgeTipeTerdaftar.classList.add("hidden");
-        badgeTipeBaru.classList.add("hidden");
-        return;
-      }
+    const tutupSaranTipeModal = (focus = false) => {
+      if (!modalSaranTipe) return;
+      modalSaranTipe.hidden = true;
+      modalTipe.setAttribute("aria-expanded", "false");
+      if (focus) modalTipe.focus();
+    };
 
-      const cocok = daftarTipe.find(
-        t => String(t.nama_tipe || "").trim().toLowerCase() === nilai.toLowerCase()
-      );
-      if (cocok) {
-        modalIdTipe.value = cocok.id_tipe;
-        badgeTipeTerdaftar.classList.remove("hidden");
-        badgeTipeBaru.classList.add("hidden");
+    const pilihTipeModal = (id = "", nama = "") => {
+      modalIdTipe.value = String(id ?? "");
+      modalLabelTipe.textContent = id ? (nama || "Tipe tidak tersedia") : "Tanpa tipe";
+      modalCariTipe.value = "";
+      tutupSaranTipeModal();
+    };
+
+    // Kolom pencarian tetap hanya untuk mencari. Pembuatan tipe memerlukan
+    // pilihan mode terpisah, dan belum menyimpan apa pun sebelum form dikirim.
+    let tipeSebelumModeBaru = { id: "", nama: "" };
+    const setModeTipeModal = (baru) => {
+      if (baru) {
+        tipeSebelumModeBaru = { id: modalIdTipe.value, nama: modalIdTipe.value ? modalLabelTipe.textContent : "" };
+        pilihTipeModal();
       } else {
-        modalIdTipe.value = "";
-        badgeTipeTerdaftar.classList.add("hidden");
-        badgeTipeBaru.classList.remove("hidden");
+        pilihTipeModal(tipeSebelumModeBaru.id, tipeSebelumModeBaru.nama);
       }
+      modalModeTipe.value = baru ? "baru" : "pilih";
+      panelPilihTipe.hidden = baru;
+      panelTipeBaru.hidden = !baru;
+      modalNamaTipeBaru.disabled = !baru;
+      modalNamaTipeBaru.required = baru;
+      modalNamaTipeBaru.value = "";
+      modalNamaTipeBaru.setCustomValidity("");
+      btnModeTipeBaru.textContent = baru ? "Pilih tipe terdaftar" : "+ Tipe Baru";
+      btnModeTipeBaru.setAttribute("aria-expanded", String(baru));
+    };
+
+    const resetModeTipeModal = () => {
+      tipeSebelumModeBaru = { id: "", nama: "" };
+      setModeTipeModal(false);
+    };
+
+    const validasiNamaTipeBaruModal = () => {
+      const nama = modalNamaTipeBaru.value.replace(/^ +| +$/g, "");
+      const valid = /^[\p{L}\p{N} .-]{1,100}$/u.test(nama) && /[\p{L}\p{N}]/u.test(nama) && !/[\r\n]/.test(nama);
+      const duplikat = daftarTipe.some(t => String(t.nama_tipe ?? "").replace(/^ +| +$/g, "").toLowerCase() === nama.toLowerCase());
+      modalNamaTipeBaru.setCustomValidity(!valid ? "Gunakan huruf, angka, spasi, titik, dan tanda hubung (maks. 100 karakter)." : duplikat ? "Nama tipe sudah terdaftar. Pilih tipe yang tersedia." : "");
     };
 
     const tampilSaranTipeModal = () => {
-      if (!modalTipe || !modalSaranTipe) return;
-      modalSaranTipe.replaceChildren();
-      const q = modalTipe.value.trim().toLowerCase();
-      const hasil = (q === "" ?
-        daftarTipe :
-        daftarTipe.filter(t => String(t.nama_tipe || "").toLowerCase().includes(q))
-      ).slice(0, 12);
-
-      hasil.forEach(t => {
+      modalOpsiTipe.replaceChildren();
+      const q = modalCariTipe.value.trim().toLocaleLowerCase("id-ID");
+      const hasil = daftarTipe.filter(t => String(t.nama_tipe ?? "").toLocaleLowerCase("id-ID").includes(q));
+      const tambahOpsi = (id, nama) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "block w-full text-left px-3.5 py-2.5 text-xs text-blue-darker hover:bg-white-hover rounded-xl cursor-pointer";
-        btn.textContent = t.nama_tipe;
+        const selected = String(id) === modalIdTipe.value;
+        btn.textContent = (selected ? "✓ " : "") + (nama || "(Nama tipe kosong)");
         btn.addEventListener("click", () => {
-          modalIdTipe.value = t.id_tipe;
-          modalTipe.value = t.nama_tipe;
-          modalSaranTipe.hidden = true;
-          syncStatusTipeModal();
+          pilihTipeModal(id, nama);
+          modalTipe.focus();
         });
-        modalSaranTipe.append(btn);
-      });
-
-      modalSaranTipe.hidden = hasil.length === 0;
+        modalOpsiTipe.append(btn);
+      };
+      tambahOpsi("", "Tanpa tipe");
+      hasil.forEach(t => tambahOpsi(t.id_tipe, t.nama_tipe));
+      if (!hasil.length) {
+        const info = document.createElement("p");
+        info.className = "px-3.5 py-2.5 text-xs text-white-dark-hover";
+        info.textContent = "Tipe tidak ditemukan. Klik + Tipe Baru jika ingin menambah tipe.";
+        modalOpsiTipe.append(info);
+      }
     };
 
     const bukaModalTambah = () => {
@@ -1181,13 +1245,11 @@ require_once __DIR__ . '/../includes/header.php';
       modalAjaxAction.value = "tambah";
       modalIdSparepart.value = "";
       modalNama.value = "";
-      modalIdTipe.value = "";
-      modalTipe.value = "";
+      resetModeTipeModal();
       modalStok.value = "";
       modalHarga.value = "";
       btnSubmitModal.textContent = "Tambah Sparepart";
 
-      syncStatusTipeModal();
       updatePreviewStatusModal();
 
       modalForm.classList.remove("hidden");
@@ -1206,13 +1268,13 @@ require_once __DIR__ . '/../includes/header.php';
       modalAjaxAction.value = "edit";
       modalIdSparepart.value = String(item.id);
       modalNama.value = item.nama || "";
-      modalIdTipe.value = item.id_tipe ? String(item.id_tipe) : "";
-      modalTipe.value = item.tipe || "";
+      resetModeTipeModal();
+      const tipeAktual = daftarTipe.find(t => String(t.id_tipe) === String(item.id_tipe));
+      pilihTipeModal(item.id_tipe, tipeAktual?.nama_tipe ?? item.tipe);
       modalStok.value = String(item.stok ?? 0);
       modalHarga.value = String(Math.round(Number(item.harga) || 0));
       btnSubmitModal.textContent = "Simpan Perubahan";
 
-      syncStatusTipeModal();
       updatePreviewStatusModal();
 
       modalForm.classList.remove("hidden");
@@ -1224,7 +1286,7 @@ require_once __DIR__ . '/../includes/header.php';
       if (!modalForm) return;
       modalForm.classList.add("hidden");
       modalForm.classList.remove("flex");
-      modalSaranTipe.hidden = true;
+      tutupSaranTipeModal();
       triggerTerakhir?.focus();
     };
 
@@ -1277,7 +1339,7 @@ require_once __DIR__ . '/../includes/header.php';
     document.addEventListener("keydown", event => {
       if (event.key !== "Escape") return;
       if (modalSaranTipe && !modalSaranTipe.hidden) {
-        modalSaranTipe.hidden = true;
+        tutupSaranTipeModal(true);
         return;
       }
       if (modalDetail && !modalDetail.classList.contains("hidden")) {
@@ -1295,15 +1357,32 @@ require_once __DIR__ . '/../includes/header.php';
 
     btnBukaTambah?.addEventListener("click", bukaModalTambah);
     modalStok?.addEventListener("input", updatePreviewStatusModal);
-    modalTipe?.addEventListener("focus", tampilSaranTipeModal);
-    modalTipe?.addEventListener("input", () => {
-      syncStatusTipeModal();
+    btnModeTipeBaru?.addEventListener("click", () => {
+      const baru = modalModeTipe.value !== "baru";
+      setModeTipeModal(baru);
+      if (baru) modalNamaTipeBaru.focus();
+      else modalTipe.focus();
+    });
+    modalNamaTipeBaru?.addEventListener("input", validasiNamaTipeBaruModal);
+    modalTipe?.addEventListener("click", () => {
+      if (!modalSaranTipe.hidden) {
+        tutupSaranTipeModal();
+        return;
+      }
+      modalCariTipe.value = "";
       tampilSaranTipeModal();
+      modalSaranTipe.hidden = false;
+      modalTipe.setAttribute("aria-expanded", "true");
+      modalCariTipe.focus();
+    });
+    modalCariTipe?.addEventListener("input", tampilSaranTipeModal);
+    modalCariTipe?.addEventListener("keydown", event => {
+      if (event.key === "Enter") event.preventDefault();
     });
 
     modalForm?.addEventListener("click", event => {
-      if (!modalSaranTipe.contains(event.target) && event.target !== modalTipe) {
-        modalSaranTipe.hidden = true;
+      if (!modalSaranTipe.contains(event.target) && !modalTipe.contains(event.target)) {
+        tutupSaranTipeModal();
       }
     });
 
@@ -1332,14 +1411,14 @@ require_once __DIR__ . '/../includes/header.php';
         });
         const result = await response.json();
 
+        if (Array.isArray(result.tipe_list)) {
+          daftarTipe = result.tipe_list;
+        }
+
         if (!response.ok || !result.success) {
           modalFormError.textContent = result.message || "Gagal menyimpan data sparepart.";
           modalFormError.classList.remove("hidden");
           return;
-        }
-
-        if (Array.isArray(result.tipe_list)) {
-          daftarTipe = result.tipe_list;
         }
 
         const itemBaru = result.item;

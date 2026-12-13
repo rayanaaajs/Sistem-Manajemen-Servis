@@ -27,7 +27,7 @@ CREATE TABLE sparepart (
 CREATE SEQUENCE seq_no_nota START WITH 1 INCREMENT BY 1;
 
 CREATE TABLE servis (
-    no_nota               VARCHAR(10) PRIMARY KEY
+    no_nota               VARCHAR(30) PRIMARY KEY
                           DEFAULT ('SC-' || LPAD(nextval('seq_no_nota')::TEXT, 3, '0')),
     tanggal_masuk         TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     jenis_barang          VARCHAR(30)   NOT NULL,

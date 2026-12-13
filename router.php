@@ -20,7 +20,6 @@ $routes = [
     '/admin/tambah-antrean'     => 'admin/tambah_antrean.php',
     '/admin/edit-antrean'       => 'admin/edit_antrean.php',
     '/admin/detail-antrean'     => 'admin/detail_antrean.php',
-    '/admin/hapus-antrean'      => 'admin/hapus_antrean.php',
     '/admin/riwayat'            => 'admin/riwayat.php',
     '/admin/karyawan'           => 'admin/karyawan.php',
     '/admin/tambah-karyawan'    => 'admin/tambah_karyawan.php',
@@ -32,6 +31,7 @@ $routes = [
     '/admin/edit-pelanggan'     => 'admin/edit_pelanggan.php',
     '/admin/detail-pelanggan'   => 'admin/detail_pelanggan.php',
     '/admin/konten-website' => 'admin/konten_website.php',
+    '/admin/tipe-sparepart'     => 'admin/tipe_sparepart.php',
 
     '/teknisi/dashboard'        => 'teknisi/dashboard.php',
     '/teknisi/edit-servis'      => 'teknisi/edit_servis.php',

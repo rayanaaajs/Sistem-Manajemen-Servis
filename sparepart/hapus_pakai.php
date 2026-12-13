@@ -1,24 +1,26 @@
-
 <?php
 
 require_once __DIR__ . '/../includes/auth.php';
-if (strtolower((string)($_SESSION['role'] ?? '')) !== 'teknisi') {
+$role = strtolower((string)($_SESSION['role'] ?? ''));
+$isAdminKoreksi = $role === 'admin';
+if (!in_array($role, ['admin','teknisi'], true)) {
     http_response_code(403);
-    exit('Akses hanya untuk teknisi.');
+    exit('Akses ditolak.');
 }
 
 require_once __DIR__ . '/../includes/koneksi.php';
+require_once __DIR__ . '/../includes/antrean_rules.php';
 
 // Hanya menerima request POST.
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: /teknisi/dashboard');
+    header('Location: ' . ($isAdminKoreksi ? '/admin/dashboard' : '/teknisi/dashboard'));
     exit;
 }
 
 // ========================================
 // ========================================
 
-$nota = trim((string) ($_POST['nota'] ?? ''));
+$nota = (is_string($_POST['nota'] ?? null) ? trim($_POST['nota']) : '');
 $idKaryawan = (int) ($_SESSION['user_id'] ?? 0);
 
 $idDetail = filter_var(
@@ -27,8 +29,34 @@ $idDetail = filter_var(
     ['options' => ['min_range' => 1]]
 );
 
-$tokenForm = (string) ($_POST['csrf_edit_servis'] ?? '');
+$tokenForm = is_string($_POST['csrf_edit_servis'] ?? null) ? $_POST['csrf_edit_servis'] : '';
 $tokenSesi = (string) ($_SESSION['csrf_edit_servis'] ?? '');
+
+// Jalur Admin terpisah dari pemakaian teknisi. Identitas selalu dari sesi.
+if ($isAdminKoreksi) {
+    sipVerifyCsrf();
+    try {
+        if ($nota === '' || strlen($nota)>10 || $idKaryawan<=0 || $idDetail === false) throw new DomainException('Data koreksi atau token tidak valid.');
+        $pdo->beginTransaction();
+        sipVerifikasiKoreksi($pdo, $nota);
+        $stmt = $pdo->prepare("CALL public.sp_koreksi_sparepart_finalisasi(CAST(:nota AS varchar), CAST(:aktor AS integer), 'Hapus', CAST(:id AS integer), CAST(:jumlah AS integer), CAST(NULL AS varchar))");
+        $stmt->execute(['nota'=>$nota,'aktor'=>$idKaryawan,'id'=>$idDetail,'jumlah'=>0]);
+        $stmt->closeCursor();
+        $pdo->commit();
+        $_SESSION['flash_koreksi_sparepart'] = ['tipe'=>'success','pesan'=>'Pemakaian sparepart berhasil dihapus. Stok dan tagihan telah diperbarui.'];
+        header('Location: ' . sipUrlFinalisasi($nota, $_POST), true, 303);
+        exit;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        $pesan = 'Gagal menyimpan koreksi sparepart. Silakan coba lagi.';
+        if ($e instanceof DomainException) $pesan = $e->getMessage();
+        elseif ($e instanceof PDOException && ($e->errorInfo[0] ?? '') === 'PZ001' && preg_match('/SIPASTI: ([^\r\n]+)/', (string)($e->errorInfo[2] ?? ''), $match)) $pesan = $match[1];
+        else error_log('Koreksi sparepart: ' . $e->getMessage());
+        $_SESSION['flash_koreksi_sparepart'] = ['tipe'=>'error','pesan'=>$pesan];
+        header('Location: ' . sipUrlFinalisasi($nota, $_POST), true, 303);
+        exit;
+    }
+}
 
 // ========================================
 // HELPER REDIRECT

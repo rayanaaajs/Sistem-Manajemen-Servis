@@ -135,7 +135,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
   $keluhan            = trim($_POST['keluhan'] ?? '');
   $catatan_awal       = trim($_POST['catatan_awal'] ?? '');
   $id_karyawan        = (int)($_POST['id_karyawan'] ?? 0);
-  $tgl_masuk_input    = trim($_POST['tgl_masuk'] ?? '');
   $jenis_layanan      = trim($_POST['jenis_layanan'] ?? '');
   $persetujuan_raw    = trim($_POST['persetujuan_bongkar'] ?? '');
 
@@ -146,8 +145,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
     if ($jenis_barang === '' || $merek_spesifikasi === '' || $kondisi_unit === '') {
       throw new DomainException('Jenis barang, merek & spesifikasi, serta kondisi awal unit wajib diisi!');
     }
-    if ($keluhan === '' || $id_karyawan <= 0 || $tgl_masuk_input === '' || $jenis_layanan === '' || $persetujuan_raw === '') {
-      throw new DomainException('Lengkapi keluhan, teknisi aktif, tanggal masuk, jenis layanan, dan persetujuan bongkar!');
+    if ($keluhan === '' || $id_karyawan <= 0 || $jenis_layanan === '' || $persetujuan_raw === '') {
+      throw new DomainException('Lengkapi keluhan, teknisi aktif, jenis layanan, dan persetujuan bongkar!');
     }
 
     // Nilai default sesuai check constraint servis_persetujuan_barang_check ('Ya' / 'Tidak')
@@ -156,8 +155,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
 
     if (sipLength($jenis_barang) > 30 || sipLength($kelengkapan) > 255 || sipLength($keluhan) > 255 || sipLength($catatan_awal) > 255) throw new DomainException('Jenis barang maksimal 30 karakter; kelengkapan, keluhan dan catatan fisik maksimal 255 karakter.');
     $no_hp = sipPhone($no_hp);
-    $validDate = sipTanggal($tgl_masuk_input);
     if (sipLength($nama_pelanggan) < 2 || !in_array($kondisi_unit, ['Hidup', 'Mati', 'Blank'], true) || !in_array($jenis_layanan, ['Reguler', 'Express'], true) || !in_array($persetujuan_raw, ['setuju', 'tidak_setuju'], true)) throw new DomainException('Data antrean tidak valid.');
+    $biaya_urgent = $jenis_layanan_clean === 'Express' ? sipBiayaExpress(sipPost('biaya_urgent')) : 0;
+    $tglEstimasi = sipTanggal(sipPost('tgl_estimasi'));
+    if ($tglEstimasi < (new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))->format('Y-m-d')) {
+      throw new DomainException('Tanggal estimasi tidak boleh sebelum tanggal masuk servis.');
+    }
     if ($id_pelanggan !== '' && !preg_match('/^[0-9]+$/D', $id_pelanggan)) throw new DomainException('ID pelanggan tidak valid.');
     if (!preg_match('/^[1-9][0-9]*$/D', sipPost('id_karyawan'))) throw new DomainException('ID teknisi tidak valid.');
     // Baca definisi check constraint servis_persetujuan_barang_check agar 100% cocok dengan kapitalisasi di Supabase
@@ -230,12 +233,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
     $nextNumber = (int)$pdo->query("SELECT nextval('public.sipasti_no_nota_seq')")->fetchColumn();
     $no_nota = 'SC-' . str_pad((string)$nextNumber, 4, '0', STR_PAD_LEFT);
 
-    // Waktu masuk & estimasi default +3 hari pengerjaan
-    $tanggal_masuk = $validDate . ' ' . date('H:i:s');
-    $estimasi_pengambilan = date('Y-m-d H:i:s', strtotime($tanggal_masuk . ' +3 days'));
+    // Waktu masuk dibuat oleh server saat nota disimpan, bukan dari input Admin.
+    $waktuMasuk = new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta'));
+    $tanggal_masuk = $waktuMasuk->format('Y-m-d H:i:s');
+    // Periksa ulang tanggal aktual saat menyimpan (termasuk jika hari berganti).
+    if ($tglEstimasi < $waktuMasuk->format('Y-m-d')) {
+      throw new DomainException('Tanggal estimasi tidak boleh sebelum tanggal masuk servis.');
+    }
+    $estimasi_pengambilan = $tglEstimasi . ' ' . $waktuMasuk->format('H:i:s');
 
-    // Harga default Express = 50.000, Reguler = 0
-    $biaya_urgent = ($jenis_layanan_clean === 'Express') ? 50000 : 0;
     $biaya_jasa   = 0;
     $status_awal  = 'Menunggu';
 
@@ -343,8 +349,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
         'keluhan',
         'catatan_awal',
         'id_karyawan',
-        'tgl_masuk',
         'jenis_layanan',
+        'biaya_urgent',
+        'tgl_estimasi',
         'persetujuan_bongkar'
       ] as $field
     ) {
@@ -392,6 +399,12 @@ try {
   $msgLoad = json_encode('Gagal memuat data referensi.', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE);
   echo "<script>alert($msgLoad);</script>";
 }
+
+$waktuForm = new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta'));
+$tglMasukForm = $waktuForm->format('Y-m-d');
+$tglEstimasiForm = array_key_exists('tgl_estimasi', $oldInput)
+  ? oldAntrean('tgl_estimasi')
+  : $waktuForm->modify('+3 days')->format('Y-m-d');
 
 $page_title = 'Tambah Antrean';
 $active_menu = 'antrean';
@@ -743,43 +756,54 @@ require_once __DIR__ . '/../includes/helpers.php';
           class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition"><?= oldAntreanHtml('catatan_awal') ?></textarea>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-        <div>
-          <label class="block text-sm font-bold text-blue-darker mb-2">Pilih Teknisi Aktif</label>
-          <div class="relative">
-            <select
-              name="id_karyawan"
-              id="selectTeknisiAktif"
-              required
-              class="w-full pl-9 pr-8 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker appearance-none focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition cursor-pointer">
-              <option value="" <?= oldAntrean('id_karyawan') === '' ? 'selected' : '' ?>>Pilih Teknisi</option>
-              <?php foreach ($teknisi_aktif_list as $idxTek => $tek): ?>
-                <option value="<?= (int)$tek['id_karyawan'] ?>" data-nama="<?= htmlspecialchars($tek['nama_karyawan']) ?>" <?= oldAntrean('id_karyawan') === (string) $tek['id_karyawan'] ? 'selected' : '' ?>>
-                  <?= htmlspecialchars($tek['nama_karyawan']) ?> (<?= (int)$tek['aktif_total'] ?> aktif, <?= (int)$tek['express_siap'] ?> Express, <?= (int)$tek['sedang_dikerjakan'] ?> dikerjakan)<?= $idxTek === 0 && (int)$tek['aktif'] === 1 ? ' - Rekomendasi' : '' ?>
-                </option>
-              <?php endforeach; ?>
-            </select>
-            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-              <div
-                id="teknisiAvatarInitial"
-                class="w-5 h-5 rounded-full bg-orange-light-active text-orange text-[9px] font-bold flex items-center justify-center uppercase">
-                ?
-              </div>
-            </div>
-            <div class="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-white-dark-hover">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-              </svg>
+      <div>
+        <label class="block text-sm font-bold text-blue-darker mb-2">Pilih Teknisi Aktif</label>
+        <div class="relative">
+          <select
+            name="id_karyawan"
+            id="selectTeknisiAktif"
+            required
+            class="w-full pl-9 pr-8 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker appearance-none focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition cursor-pointer">
+            <option value="" <?= oldAntrean('id_karyawan') === '' ? 'selected' : '' ?>>Pilih Teknisi</option>
+            <?php foreach ($teknisi_aktif_list as $idxTek => $tek): ?>
+              <option value="<?= (int)$tek['id_karyawan'] ?>" data-nama="<?= htmlspecialchars($tek['nama_karyawan']) ?>" <?= oldAntrean('id_karyawan') === (string) $tek['id_karyawan'] ? 'selected' : '' ?>>
+                <?= htmlspecialchars($tek['nama_karyawan']) ?> (<?= (int)$tek['aktif_total'] ?> aktif, <?= (int)$tek['express_siap'] ?> Express, <?= (int)$tek['sedang_dikerjakan'] ?> dikerjakan)<?= $idxTek === 0 && (int)$tek['aktif'] === 1 ? ' - Rekomendasi' : '' ?>
+              </option>
+            <?php endforeach; ?>
+          </select>
+          <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+            <div
+              id="teknisiAvatarInitial"
+              class="w-5 h-5 rounded-full bg-orange-light-active text-orange text-[9px] font-bold flex items-center justify-center uppercase">
+              ?
             </div>
           </div>
+          <div class="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-white-dark-hover">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+            </svg>
+          </div>
         </div>
+      </div>
 
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div>
           <label class="block text-sm font-bold text-blue-darker mb-2">Servis Masuk</label>
           <input
             type="date"
-            name="tgl_masuk"
-            value="<?= $formError === '' ? e(date('Y-m-d')) : oldAntreanHtml('tgl_masuk') ?>"
+            value="<?= e($tglMasukForm) ?>"
+            readonly
+            tabindex="-1"
+            class="w-full px-4 py-3 rounded-2xl border border-white-hover bg-white-light-hover text-sm font-medium text-white-dark-hover cursor-not-allowed pointer-events-none" />
+        </div>
+        <div>
+          <label for="inputTglEstimasi" class="block text-sm font-bold text-blue-darker mb-2">Estimasi Selesai</label>
+          <input
+            type="date"
+            name="tgl_estimasi"
+            id="inputTglEstimasi"
+            value="<?= e($tglEstimasiForm) ?>"
+            min="<?= e($tglMasukForm) ?>"
             required
             class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition cursor-pointer" />
         </div>
@@ -811,6 +835,15 @@ require_once __DIR__ . '/../includes/helpers.php';
           name="jenis_layanan"
           id="inputJenisLayanan"
           value="<?= oldAntreanHtml('jenis_layanan') ?>" />
+        <div id="wrapperBiayaExpress" class="mt-3" <?= oldAntrean('jenis_layanan') === 'Express' ? '' : 'hidden' ?>>
+          <label for="inputBiayaExpress" class="block text-sm font-bold text-blue-darker mb-2">Biaya Layanan Express (Rp)</label>
+          <input type="text" inputmode="numeric" pattern="[0-9]{1,10}" maxlength="10"
+            name="biaya_urgent" id="inputBiayaExpress"
+            value="<?= oldAntreanHtml('biaya_urgent') ?>" placeholder="Masukkan biaya Express"
+            <?= oldAntrean('jenis_layanan') === 'Express' ? 'required' : 'disabled' ?>
+            class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition" />
+          <p class="mt-1.5 text-xs text-white-dark-hover">Sesuai perangkat dan kesepakatan pelanggan.</p>
+        </div>
       </div>
 
       <div>
@@ -1172,6 +1205,16 @@ require_once __DIR__ . '/../includes/helpers.php';
     const layananBtns = document.querySelectorAll("#groupLayanan .layanan-btn");
     const inputLayanan = document.getElementById("inputJenisLayanan");
     const infoBiayaLayanan = document.getElementById("infoBiayaLayanan");
+    const inputBiayaExpress = document.getElementById("inputBiayaExpress");
+    const wrapperBiayaExpress = document.getElementById("wrapperBiayaExpress");
+    function sinkronBiayaExpress() {
+      const express = inputLayanan.value === "Express";
+      wrapperBiayaExpress.hidden = !express;
+      inputBiayaExpress.disabled = !express;
+      inputBiayaExpress.required = express;
+      if (!express) inputBiayaExpress.value = "";
+    }
+    sinkronBiayaExpress();
     layananBtns.forEach(btn => {
       btn.addEventListener("click", function() {
         layananBtns.forEach(b => {
@@ -1180,13 +1223,14 @@ require_once __DIR__ . '/../includes/helpers.php';
         this.className = "layanan-btn py-3 px-4 rounded-2xl bg-tosca-dark text-white-light text-sm font-semibold shadow-xs transition text-center cursor-pointer";
         const val = this.getAttribute("data-val");
         if (inputLayanan) inputLayanan.value = val;
+        sinkronBiayaExpress();
 
         if (infoBiayaLayanan) {
           if (val === "Express") {
-            infoBiayaLayanan.textContent = "Estimasi 3 hari • Biaya Express +Rp 50.000";
+            infoBiayaLayanan.textContent = "Express";
             infoBiayaLayanan.className = "text-[11px] font-semibold text-danger-hover";
           } else {
-            infoBiayaLayanan.textContent = "Estimasi 3 hari • Reguler (Rp 0)";
+            infoBiayaLayanan.textContent = "Reguler (Rp 0)";
             infoBiayaLayanan.className = "text-[11px] font-semibold text-white-dark-hover";
           }
         }
