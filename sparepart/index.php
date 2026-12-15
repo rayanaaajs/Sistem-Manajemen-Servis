@@ -116,8 +116,10 @@ if (!function_exists('resolveTipeFormSparepartAjax')) {
     $raw = $post['nama_tipe_baru'] ?? null;
     $nama = is_string($raw) ? trim($raw, ' ') : '';
     // Aturan sama seperti menu master Tipe Sparepart.
-    if (!preg_match('/\A[\p{L}\p{N} .-]{1,100}\z/u', $nama)
-        || !preg_match('/[\p{L}\p{N}]/u', $nama)) {
+    if (
+      !preg_match('/\A[\p{L}\p{N} .-]{1,100}\z/u', $nama)
+      || !preg_match('/[\p{L}\p{N}]/u', $nama)
+    ) {
       throw new InvalidArgumentException('Nama tipe maksimal 100 karakter, harus mengandung huruf atau angka, dan hanya boleh memakai huruf, angka, spasi, titik, serta tanda hubung.');
     }
 
@@ -718,17 +720,19 @@ require_once __DIR__ . '/../includes/header.php';
           <input type="hidden" name="id_tipe" id="modalIdTipeSparepart" value="">
           <input type="hidden" name="tipe_mode" id="modalModeTipe" value="pilih">
           <div id="panelPilihTipe">
-          <button type="button" id="modalTipeSparepart" aria-expanded="false" aria-controls="modalSaranTipeSparepart"
-            class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition flex items-center justify-between gap-2 cursor-pointer">
-            <span id="modalLabelTipeSparepart" class="text-left" style="overflow-wrap:anywhere">Tanpa tipe</span>
-            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
-          <div id="modalSaranTipeSparepart" hidden class="mt-2 rounded-2xl border border-white-active bg-white-light-hover p-1">
-            <input type="search" id="modalCariTipeSparepart" autocomplete="off" placeholder="Cari tipe sparepart..." aria-label="Cari tipe sparepart"
-              class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker focus:outline-none focus:border-tosca-dark transition">
-            <div id="modalOpsiTipeSparepart" class="max-h-40 overflow-y-auto" style="max-height:10rem;overflow-y:auto" aria-label="Pilihan tipe sparepart"></div>
-          </div>
-          <p class="mt-2 text-xs text-white-dark-hover">Pilih tipe yang tersedia atau klik + Tipe Baru.</p>
+            <button type="button" id="modalTipeSparepart" aria-expanded="false" aria-controls="modalSaranTipeSparepart"
+              class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition flex items-center justify-between gap-2 cursor-pointer">
+              <span id="modalLabelTipeSparepart" class="text-left" style="overflow-wrap:anywhere">Tanpa tipe</span>
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="m6 9 6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <div id="modalSaranTipeSparepart" hidden class="mt-2 rounded-2xl border border-white-active bg-white-light-hover p-1">
+              <input type="search" id="modalCariTipeSparepart" autocomplete="off" placeholder="Cari tipe sparepart..." aria-label="Cari tipe sparepart"
+                class="w-full px-4 py-3 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker focus:outline-none focus:border-tosca-dark transition">
+              <div id="modalOpsiTipeSparepart" class="max-h-40 overflow-y-auto" style="max-height:10rem;overflow-y:auto" aria-label="Pilihan tipe sparepart"></div>
+            </div>
+            <p class="mt-2 text-xs text-white-dark-hover">Pilih tipe yang tersedia atau klik + Tipe Baru.</p>
           </div>
           <div id="panelTipeBaru" hidden>
             <label for="modalNamaTipeBaru" class="block text-xs font-semibold text-blue-darker mb-1.5">Nama Tipe Baru</label>
@@ -1154,10 +1158,32 @@ require_once __DIR__ . '/../includes/header.php';
 
     const updatePreviewStatusModal = () => {
       if (!modalStok || !modalStatusBadge) return;
-      modalStok.value = modalStok.value.replace(/\D/g, "");
-      const stok = parseInt(modalStok.value, 10) || 0;
-      const status = stok <= 0 ? "Habis" : (stok <= BATAS_MENIPIS ? "Menipis" : "Aman");
+
+      const nilai = modalStok.value;
+
+      const valid = /^\d{1,10}$/.test(nilai) &&
+        Number(nilai) <= 2147483647;
+
+      modalStok.setCustomValidity(
+        nilai === "" || valid ?
+        "" :
+        "Stok harus berupa bilangan bulat nonnegatif."
+      );
+
+      if (nilai !== "" && !valid) {
+        modalStatusBadge.className = `inline-block w-28 py-1.5 rounded-full text-xs font-semibold text-center transition-all ${STATUS_STYLE.Habis}`;
+        modalStatusBadge.textContent = "Tidak Valid";
+        return;
+      }
+
+      const stok = Number(nilai) || 0;
+
+      const status = stok <= 0 ?
+        "Habis" :
+        (stok <= BATAS_MENIPIS ? "Menipis" : "Aman");
+
       modalStatusBadge.className = `inline-block w-28 py-1.5 rounded-full text-xs font-semibold text-center transition-all ${STATUS_STYLE[status]}`;
+
       modalStatusBadge.textContent = status;
     };
 
@@ -1177,10 +1203,16 @@ require_once __DIR__ . '/../includes/header.php';
 
     // Kolom pencarian tetap hanya untuk mencari. Pembuatan tipe memerlukan
     // pilihan mode terpisah, dan belum menyimpan apa pun sebelum form dikirim.
-    let tipeSebelumModeBaru = { id: "", nama: "" };
+    let tipeSebelumModeBaru = {
+      id: "",
+      nama: ""
+    };
     const setModeTipeModal = (baru) => {
       if (baru) {
-        tipeSebelumModeBaru = { id: modalIdTipe.value, nama: modalIdTipe.value ? modalLabelTipe.textContent : "" };
+        tipeSebelumModeBaru = {
+          id: modalIdTipe.value,
+          nama: modalIdTipe.value ? modalLabelTipe.textContent : ""
+        };
         pilihTipeModal();
       } else {
         pilihTipeModal(tipeSebelumModeBaru.id, tipeSebelumModeBaru.nama);
@@ -1197,7 +1229,10 @@ require_once __DIR__ . '/../includes/header.php';
     };
 
     const resetModeTipeModal = () => {
-      tipeSebelumModeBaru = { id: "", nama: "" };
+      tipeSebelumModeBaru = {
+        id: "",
+        nama: ""
+      };
       setModeTipeModal(false);
     };
 
