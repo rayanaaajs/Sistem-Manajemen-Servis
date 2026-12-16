@@ -17,6 +17,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $formError = '';
 $oldInput = [];
 
+// ADM-067: pertahankan token yang sama bila POST gagal atau perlu diulang.
+$idempotencyToken = $_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])
+  ? sipPost('idempotency_key')
+  : sipIdempotencyKey();
+
 // Validasi ringkasan checklist yang disimpan pada kolom catatan_cek_fisik.
 function validasiCatatanAwal(string $catatan): void
 {
@@ -162,6 +167,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
   $persetujuan_raw    = trim($_POST['persetujuan_bongkar'] ?? '');
 
   try {
+    if (!sipValidIdempotencyKey($idempotencyToken)) {
+      throw new DomainException('Token formulir tidak valid. Muat ulang halaman.');
+    }
+    $idAdmin = (int)($_SESSION['user_id'] ?? 0);
+    if ($idAdmin <= 0) throw new DomainException('Sesi Admin tidak valid.');
+
+    // Simpan hash token, bukan token mentah; cek replay sebelum validasi bisnis.
+    $idempotencyKey = hash('sha256', $idempotencyToken);
+    $requestHash = sipAntreanRequestHash($idempotencyToken);
+    $pdo->beginTransaction();
+    sipLock($pdo);
+    $existingNota = sipReservasiAntrean($pdo, $idempotencyKey, $idAdmin, $requestHash);
+    if ($existingNota !== null) {
+      $pdo->commit();
+      jsAlertRedirect('Antrean sudah tersimpan! Nomor Nota: ' . $existingNota, '/admin/antrean');
+    }
+
     if ($nama_pelanggan === '' || $no_hp === '' || $alamat === '') {
       throw new DomainException('Data pelanggan (Nama, Nomor WA, Alamat) wajib diisi!');
     }
@@ -215,8 +237,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
       }
     }
 
-    $pdo->beginTransaction();
-    sipLock($pdo);
     sipTeknisi($pdo, $id_karyawan);
 
     if ($id_pelanggan === '' || (int)$id_pelanggan <= 0) {
@@ -350,6 +370,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['ajax_action'])) {
       'id_karyawan'       => (int)$_SESSION['user_id']
     ]);
 
+    // ADM-067: relasi key dan nota harus tersimpan secara atomik.
+    sipSelesaikanAntrean($pdo, $idempotencyKey, $no_nota);
     $pdo->commit();
 
     jsAlertRedirect('Antrean berhasil ditambahkan! Nomor Nota: ' . $no_nota, '/admin/antrean');
@@ -458,6 +480,7 @@ require_once __DIR__ . '/../includes/helpers.php';
   id="formTambahAntrean"
   class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
   <input type="hidden" name="csrf_admin_antrean" value="<?= e(sipCsrf()) ?>">
+  <input type="hidden" name="idempotency_key" value="<?= e($idempotencyToken) ?>">
   <input type="text" name="fake_user" style="display:none" tabindex="-1" autocomplete="username" />
   <input type="password" name="fake_pass" style="display:none" tabindex="-1" autocomplete="new-password" />
 
@@ -947,7 +970,8 @@ require_once __DIR__ . '/../includes/helpers.php';
       </a>
       <button
         type="submit"
-        class="px-8 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-sm font-semibold transition cursor-pointer">
+        id="btnTambahAntrean"
+        class="px-8 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-sm font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed">
         Tambah Antrean
       </button>
     </div>
@@ -1026,12 +1050,42 @@ require_once __DIR__ . '/../includes/helpers.php';
       return valid;
     }
     nomorInput.addEventListener("input", () => nomorInput.setCustomValidity(""));
+    const btnTambahAntrean = document.getElementById("btnTambahAntrean");
+    const teksTombolAwal = btnTambahAntrean.textContent.trim();
+    let isSubmitting = false;
+
+    function resetSubmitAntrean() {
+      isSubmitting = false;
+      btnTambahAntrean.disabled = false;
+      btnTambahAntrean.textContent = teksTombolAwal;
+      formTambah.removeAttribute("aria-busy");
+    }
+
     formTambah.addEventListener("submit", (event) => {
+      // Mencegah double submission.
+      if (isSubmitting) {
+        event.preventDefault();
+        return;
+      }
+
+      // Pertahankan validasi nomor WhatsApp.
       if (!validasiNomor()) {
         event.preventDefault();
         nomorInput.reportValidity();
         nomorInput.focus();
+        return;
       }
+      if (event.defaultPrevented) return;
+
+      isSubmitting = true;
+      btnTambahAntrean.disabled = true;
+      btnTambahAntrean.textContent = "Menyimpan...";
+      formTambah.setAttribute("aria-busy", "true");
+    });
+
+    // Pulihkan tombol saat kembali melalui browser Back (bfcache).
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) resetSubmitAntrean();
     });
 
     function updateTombolTambahPelanggan() {

@@ -241,9 +241,7 @@ $urlHalamanSelesai = static function (int $halaman) use ($parameterRentang, $sel
 };
 
 try {
-    // Seluruh rekap + pendapatan dibaca sekali. Omzet adalah nilai nota
-    // LUNAS dari servis yang masuk dalam rentang tanggal, bukan kas berdasarkan
-    // tanggal bayar (karena belum tersedia kolom tanggal_pembayaran).
+    // Rekap operasional mengikuti tanggal masuk; omzet mengikuti waktu pelunasan WIB.
     $stmt = $pdo->prepare(<<<'SQL'
         SELECT
             COUNT(*) FILTER (WHERE s.tanggal_masuk >= ? AND s.tanggal_masuk < ?) AS masuk,
@@ -253,14 +251,17 @@ try {
             COUNT(*) FILTER (WHERE s.status_pengerjaan = 'Selesai' AND s.tanggal_masuk >= ? AND s.tanggal_masuk < ?) AS selesai_dari_masuk,
             COALESCE(SUM(s.jumlah_sparepart) FILTER (WHERE s.tanggal_masuk >= ? AND s.tanggal_masuk < ?), 0) AS jumlah_sparepart,
             COALESCE(SUM(CASE WHEN s.status_pembayaran = 'Lunas'
-                               AND s.tanggal_masuk >= ? AND s.tanggal_masuk < ?
+                               AND v.tanggal_pembayaran >= (CAST(? AS timestamp) AT TIME ZONE 'Asia/Jakarta')
+                               AND v.tanggal_pembayaran < (CAST(? AS timestamp) AT TIME ZONE 'Asia/Jakarta')
                               THEN s.total_biaya
                               ELSE 0 END), 0) AS omzet,
             COALESCE(SUM(CASE WHEN s.status_pembayaran = 'Lunas'
-                               AND s.tanggal_masuk >= ? AND s.tanggal_masuk < ?
+                               AND v.tanggal_pembayaran >= (CAST(? AS timestamp) AT TIME ZONE 'Asia/Jakarta')
+                               AND v.tanggal_pembayaran < (CAST(? AS timestamp) AT TIME ZONE 'Asia/Jakarta')
                               THEN s.total_biaya
                               ELSE 0 END), 0) AS omzet_lalu
         FROM public.vw_ringkasan_servis AS s
+        LEFT JOIN public.validasi AS v ON v.no_nota = s.no_nota
     SQL);
     $stmt->execute([
         $awal,
@@ -503,7 +504,15 @@ try {
                s.status_pengambilan
         FROM public.vw_ringkasan_servis AS s
         {$kondisiSelesai}
-        ORDER BY s.tanggal_masuk DESC, s.no_nota DESC
+        ORDER BY (
+            SELECT MIN(t.waktu_update)
+            FROM public.tracking_servis AS t
+            WHERE t.no_nota = s.no_nota
+              AND t.status_pengerjaan = s.status_pengerjaan
+              AND t.status_pengerjaan IN ('Selesai', 'Dibatalkan')
+        ) ASC NULLS LAST,
+        s.tanggal_masuk ASC,
+        s.no_nota ASC
         LIMIT :batas OFFSET :offset
     SQL);
 

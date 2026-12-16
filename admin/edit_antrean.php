@@ -177,8 +177,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       $unpaid = 'Belum Dibayar';
       $def = $pdo->query("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.validasi'::regclass AND contype='c'")->fetchAll(PDO::FETCH_COLUMN);
       foreach ($def as $check) if (stripos($check, 'status_pembayaran') !== false && preg_match_all("/'([^']+)'/", $check, $m)) foreach ($m[1] as $option) if (in_array(strtolower($option), ['belum dibayar', 'belum lunas', 'belum bayar'], true)) $unpaid = $option;
-      $stmt = $pdo->prepare("INSERT INTO validasi(no_nota,status_pembayaran,status_pengambilan,tanggal_diambil) VALUES (:nota,:bayar,:ambil,CASE WHEN :diambil='Sudah Diambil' THEN NOW() ELSE NULL END) ON CONFLICT (no_nota) DO UPDATE SET status_pembayaran=EXCLUDED.status_pembayaran,status_pengambilan=EXCLUDED.status_pengambilan,tanggal_diambil=CASE WHEN EXCLUDED.status_pengambilan='Sudah Diambil' THEN COALESCE(validasi.tanggal_diambil,EXCLUDED.tanggal_diambil) ELSE NULL END");
-      $stmt->execute(['nota' => $no_nota, 'bayar' => $bayar === 'Lunas' ? 'Lunas' : $unpaid, 'ambil' => $ambil, 'diambil' => $ambil]);
+      // ADM-108: catat waktu saat pertama kali menjadi Lunas, bukan saat barang diambil.
+      // Nota lama yang sudah Lunas tanpa tanggal tetap NULL; jangan mengarang waktu historis.
+      $stmt = $pdo->prepare(<<<'SQL'
+        INSERT INTO public.validasi (no_nota, status_pembayaran, status_pengambilan, tanggal_diambil, tanggal_pembayaran)
+        VALUES (:nota, :bayar, :ambil,
+                CASE WHEN :diambil = 'Sudah Diambil' THEN NOW() ELSE NULL END,
+                CASE WHEN :bayar_waktu = 'Lunas' THEN clock_timestamp() ELSE NULL END)
+        ON CONFLICT (no_nota) DO UPDATE SET
+            status_pembayaran = EXCLUDED.status_pembayaran,
+            status_pengambilan = EXCLUDED.status_pengambilan,
+            tanggal_diambil = CASE WHEN EXCLUDED.status_pengambilan = 'Sudah Diambil'
+                THEN COALESCE(validasi.tanggal_diambil, EXCLUDED.tanggal_diambil) ELSE NULL END,
+            tanggal_pembayaran = CASE
+                WHEN validasi.status_pembayaran = 'Lunas' THEN validasi.tanggal_pembayaran
+                WHEN EXCLUDED.status_pembayaran = 'Lunas' THEN EXCLUDED.tanggal_pembayaran
+                ELSE NULL END
+      SQL);
+      $stmt->execute(['nota' => $no_nota, 'bayar' => $bayar === 'Lunas' ? 'Lunas' : $unpaid, 'ambil' => $ambil, 'diambil' => $ambil, 'bayar_waktu' => $bayar]);
     }
     $pdo->commit();
     $_SESSION[$terminal || $dariDashboard ? 'flash_dashboard' : 'flash_antrean'] = ['tipe' => 'success', 'pesan' => 'Perubahan data servis berhasil disimpan.'];
