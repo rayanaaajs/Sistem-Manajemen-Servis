@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/koneksi.php';
+require_once __DIR__ . '/../includes/antrean_rules.php';
 
 if (strtolower((string) ($_SESSION['role'] ?? '')) !== 'teknisi') {
   http_response_code(403);
@@ -43,10 +44,13 @@ function snapshotPemeriksaanTeknisi(array $data): string
       'no_nota',
       'id_karyawan',
       'status_pengerjaan',
+      'jenis_layanan',
       'persetujuan_pelanggan',
+      'tanggal_masuk',
       'estimasi_pengambilan',
       'kondisi_awal_unit',
-      'catatan_cek_fisik'
+      'catatan_cek_fisik',
+      'tracking_terakhir'
     ] as $key
   ) {
     $nilai[$key] = isset($data[$key]) ? (string) $data[$key] : null;
@@ -54,9 +58,28 @@ function snapshotPemeriksaanTeknisi(array $data): string
   return hash_hmac('sha256', serialize($nilai), $_SESSION['csrf_edit_servis']);
 }
 
-function normalisasiCekFisik(?string $nilai): string
+// Express aktif milik teknisi yang sama harus diselesaikan/dibatalkan dahulu.
+// Pemeriksaan saat POST dilakukan di bawah advisory lock antrean yang sudah ada.
+function adaExpressAktifTeknisi(PDO $pdo, int $idKaryawan): bool
 {
-  return str_replace(["\r\n", "\r"], "\n", $nilai ?? '');
+  $stmt = $pdo->prepare("SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM public.servis s
+    WHERE s.id_karyawan = :karyawan
+      AND s.jenis_layanan = 'Express'
+      AND s.status_pengerjaan IN ('Menunggu', 'Diterima', 'Menunggu Persetujuan', 'Dikerjakan')
+  ) THEN 1 ELSE 0 END");
+  $stmt->execute(['karyawan' => $idKaryawan]);
+  return (int) $stmt->fetchColumn() === 1;
+}
+
+// Satu sumber prioritas untuk dropdown dan validasi POST; function SQL juga
+// dipakai oleh fn_update_status serta trigger FIFO yang sudah ada.
+function notaPrioritasTeknisi(PDO $pdo, int $idKaryawan): ?string
+{
+  $stmt = $pdo->prepare('SELECT public.fn_get_prioritas_servis(CAST(:k AS integer))');
+  $stmt->execute(['k' => $idKaryawan]);
+  $notaPrioritas = $stmt->fetchColumn();
+  return is_string($notaPrioritas) && $notaPrioritas !== '' ? $notaPrioritas : null;
 }
 
 // ========================================
@@ -73,7 +96,8 @@ if ($nota === '' || strlen($nota) > 10 || $idKaryawan <= 0) {
                 p.nama_pelanggan,
                 p.no_hp,
                 p.alamat,
-                k.nama_karyawan AS nama_teknisi
+                k.nama_karyawan AS nama_teknisi,
+                (SELECT COALESCE(MAX(t.id_tracking), 0) FROM public.tracking_servis t WHERE t.no_nota = s.no_nota) AS tracking_terakhir
             FROM servis AS s
             JOIN pelanggan AS p
                 ON p.id_pelanggan = s.id_pelanggan
@@ -149,7 +173,6 @@ if ($nota === '' || strlen($nota) > 10 || $idKaryawan <= 0) {
 
 $snapshotForm = $servis !== null ? snapshotPemeriksaanTeknisi($servis) : '';
 $nilaiCatatanFisik = (string) ($servis['catatan_cek_fisik'] ?? '');
-$nilaiKondisiAwal = (string) ($servis['kondisi_awal_unit'] ?? '');
 $nilaiStatusForm = (string) ($servis['status_pengerjaan'] ?? '');
 
 // PROSES SIMPAN PERUBAHAN
@@ -171,7 +194,7 @@ if (
       'pesan' => 'Sesi formulir tidak valid. Muat ulang halaman.'
     ];
   } else {
-    foreach (['keterangan', 'estimasi_selesai', 'status_pengerjaan', 'snapshot_pemeriksaan', 'kondisi_awal_unit', 'catatan_cek_fisik'] as $field) {
+    foreach (['keterangan', 'estimasi_selesai', 'status_pengerjaan', 'snapshot_pemeriksaan'] as $field) {
       if (!is_string($_POST[$field] ?? null)) {
         http_response_code(400);
         exit('Format formulir tidak valid. Muat ulang halaman.');
@@ -183,8 +206,6 @@ if (
       header('Location: /teknisi/edit-servis?nota=' . urlencode($nota), true, 303);
       exit;
     }
-    $nilaiCatatanFisik = normalisasiCekFisik($_POST['catatan_cek_fisik']);
-    $nilaiKondisiAwal = trim($_POST['kondisi_awal_unit']);
     $keteranganInput = trim((string) ($_POST['keterangan'] ?? ''));
     $estimasiInput = trim((string) ($_POST['estimasi_selesai'] ?? ''));
     $statusInput = trim((string) ($_POST['status_pengerjaan'] ?? ''));
@@ -207,11 +228,9 @@ if (
       ? mb_strlen($keteranganInput)
       : strlen($keteranganInput);
 
-    if (!in_array($nilaiKondisiAwal, ['Hidup', 'Mati', 'Blank'], true)) {
-      $flash = ['tipe' => 'error', 'pesan' => 'Kondisi awal unit tidak valid.'];
-    } elseif (preg_match('//u', $nilaiCatatanFisik) !== 1 || preg_match_all('/./us', $nilaiCatatanFisik) > 255 || str_contains($nilaiCatatanFisik, "\0")) {
-      $flash = ['tipe' => 'error', 'pesan' => 'Catatan cek fisik maksimal 255 karakter dan harus berupa teks yang valid.'];
-    } elseif ($panjangKeterangan > 255) {
+    if ($statusInput === 'Dibatalkan' && ($keteranganInput === '' || !preg_match('/\S/u', $keteranganInput))) {
+      $flash = ['tipe' => 'error', 'pesan' => 'Alasan pembatalan wajib diisi.'];
+    } elseif ($panjangKeterangan > 255 || preg_match('//u', $keteranganInput) !== 1 || str_contains($keteranganInput, "\0")) {
       $flash = [
         'tipe' => 'error',
         'pesan' => 'Keterangan maksimal 255 karakter.'
@@ -238,11 +257,14 @@ if (
                         s.no_nota,
                         s.id_karyawan,
                         s.status_pengerjaan,
+                        s.jenis_layanan,
                         s.persetujuan_pelanggan,
+                        s.tanggal_masuk,
                         s.estimasi_pengambilan,
                         s.kondisi_awal_unit,
                         s.catatan_cek_fisik,
-                        k.peran
+                        k.peran,
+                        (SELECT COALESCE(MAX(t.id_tracking), 0) FROM public.tracking_servis t WHERE t.no_nota = s.no_nota) AS tracking_terakhir
                     FROM servis AS s
                     JOIN karyawan AS k
                         ON k.id_karyawan = s.id_karyawan
@@ -276,12 +298,50 @@ if (
         if (!in_array($statusSebelumnya, ['Menunggu', 'Diterima', 'Menunggu Persetujuan', 'Dikerjakan'], true)) {
           throw new RuntimeException('Servis sudah berakhir. Pemeriksaan dan data servis terkunci.');
         }
-        $pemeriksaanBerubah = $nilaiKondisiAwal !== (string) $dataTerkunci['kondisi_awal_unit']
-          || $nilaiCatatanFisik !== normalisasiCekFisik($dataTerkunci['catatan_cek_fisik']);
-
-
+        // Reguler boleh diperiksa atau dibatalkan, tetapi tidak boleh maju melewati Diterima
+        // selama masih ada Express aktif. Status yang sudah berjalan tidak dipaksa mundur.
+        if ($statusInput !== $statusSebelumnya
+          && $dataTerkunci['jenis_layanan'] === 'Reguler'
+          && in_array($statusInput, ['Menunggu Persetujuan', 'Dikerjakan'], true)
+          && adaExpressAktifTeknisi($pdo, $idKaryawan)) {
+          throw new RuntimeException('Prioritas Express: selesaikan atau batalkan servis Express aktif terlebih dahulu.');
+        }
+        // Express berikutnya tidak boleh meminta persetujuan atau mulai pengerjaan
+        // sebelum nota prioritas selesai/dibatalkan. Dikerjakan tetap memakai FIFO lama
+        // untuk Reguler. Periksa lagi setelah lock, bukan berdasarkan dropdown.
+        if ($statusInput !== $statusSebelumnya
+          && ($statusInput === 'Dikerjakan'
+            || ($dataTerkunci['jenis_layanan'] === 'Express' && $statusInput === 'Menunggu Persetujuan'))) {
+          $notaPrioritas = notaPrioritasTeknisi($pdo, $idKaryawan);
+          if ($notaPrioritas !== $nota) {
+            throw new RuntimeException($notaPrioritas !== null
+              ? 'Prioritas antrean: nota ' . $notaPrioritas . ' harus didahulukan.'
+              : 'Prioritas antrean: tidak ada servis siap dikerjakan.');
+          }
+        }
+        // Validasi tanggal terhadap data terbaru yang sudah dikunci, bukan input klien.
+        if ($estimasiInput !== '') {
+          $tanggalMasuk = substr((string) ($dataTerkunci['tanggal_masuk'] ?? ''), 0, 10);
+          $masuk = DateTimeImmutable::createFromFormat('!Y-m-d', $tanggalMasuk);
+          if ($masuk === false || $masuk->format('Y-m-d') !== $tanggalMasuk) {
+            throw new RuntimeException('Tanggal masuk servis tidak valid. Hubungi admin.');
+          }
+          if ($estimasiInput < $tanggalMasuk) {
+            throw new RuntimeException('Tanggal estimasi tidak boleh sebelum tanggal masuk servis.');
+          }
+        }
+        if ($statusInput === 'Dibatalkan') {
+          $snapshotPemakaian = $_POST['snapshot_pemakaian'] ?? null;
+          $detailTerkunci = sipAmbilDetailSparepart($pdo, $nota);
+          if (!is_string($snapshotPemakaian) || !hash_equals(sipSnapshotSparepart($detailTerkunci), $snapshotPemakaian)) {
+            throw new RuntimeException('Pemakaian sparepart berubah. Muat ulang halaman dan periksa kembali sebelum membatalkan.');
+          }
+          if (($_POST['konfirmasi_sparepart'] ?? null) !== '1') {
+            throw new RuntimeException('Konfirmasi kondisi sparepart sebelum membatalkan servis.');
+          }
+        }
         // Keputusan pelanggan dan izin bongkar hanya dapat diubah oleh admin.
-        // Status serta riwayat ditangani oleh fn_update_status().
+        // Perubahan status ditangani fn_update_status(); catatan progres tidak mengubah status.
         if (
           $statusSebelumnya === 'Menunggu Persetujuan' &&
           $statusInput === 'Dikerjakan' &&
@@ -294,9 +354,7 @@ if (
 
         $update = $pdo->prepare("
           UPDATE servis
-          SET estimasi_pengambilan = :estimasi,
-              kondisi_awal_unit = :kondisi,
-              catatan_cek_fisik = :catatan
+          SET estimasi_pengambilan = :estimasi
           WHERE no_nota = :nota
             AND id_karyawan = :karyawan
         ");
@@ -305,8 +363,6 @@ if (
           // Jangan hilangkan jam estimasi lama jika tanggalnya tidak diubah.
           'estimasi' => $estimasiInput === substr((string) $dataTerkunci['estimasi_pengambilan'], 0, 10)
             ? $dataTerkunci['estimasi_pengambilan'] : ($estimasiInput !== '' ? $estimasiInput : null),
-          'kondisi' => $nilaiKondisiAwal,
-          'catatan' => $pemeriksaanBerubah ? $nilaiCatatanFisik : $dataTerkunci['catatan_cek_fisik'],
           'nota' => $nota,
           'karyawan' => $idKaryawan
         ]);
@@ -315,18 +371,6 @@ if (
           throw new RuntimeException(
             'Servis tidak ditemukan atau bukan tugas Anda.'
           );
-        }
-
-        if ($pemeriksaanBerubah) {
-          $log = $pdo->prepare("INSERT INTO tracking_servis
-            (no_nota, keterangan, waktu_update, status_pengerjaan, id_karyawan)
-            VALUES (:nota, :keterangan, NOW(), :status, :karyawan)");
-          $log->execute([
-            'nota' => $nota,
-            'keterangan' => 'Pemeriksaan kondisi awal diperbarui.',
-            'status' => $statusSebelumnya,
-            'karyawan' => $idKaryawan,
-          ]);
         }
 
         // Panggil function database hanya ketika status benar-benar berubah.
@@ -351,10 +395,18 @@ if (
           ]);
 
           $fnStatus->fetchColumn();
-        } elseif ($keteranganInput !== '') {
-          throw new RuntimeException(
-            'Keterangan hanya boleh diisi ketika status berubah.'
-          );
+        } elseif ($keteranganInput !== '' && preg_match('/\S/u', $keteranganInput) === 1) {
+          // Tambahkan catatan baru, tanpa UPDATE status atau memanggil function FIFO.
+          // Status aktif dan kepemilikan nota sudah diverifikasi di bawah lock.
+          $logProgres = $pdo->prepare("INSERT INTO public.tracking_servis
+            (no_nota, keterangan, waktu_update, status_pengerjaan, id_karyawan)
+            VALUES (:nota, :keterangan, NOW(), :status, :karyawan)");
+          $logProgres->execute([
+            'nota' => $nota,
+            'keterangan' => $keteranganInput,
+            'status' => $statusSebelumnya,
+            'karyawan' => $idKaryawan,
+          ]);
         }
 
         $pdo->commit();
@@ -365,7 +417,7 @@ if (
         ];
 
         header(
-          'Location: /teknisi/edit-servis?nota=' . urlencode($nota)
+          'Location: /teknisi/edit-servis?nota=' . urlencode($nota), true, 303
         );
         exit;
       } catch (Throwable $e) {
@@ -431,21 +483,38 @@ if ($servis !== null) {
     $statusBerikutnya = array_values(array_diff($statusBerikutnya, ['Dikerjakan']));
   }
 
-  // Hanya batasi memulai pengerjaan, bukan pengecekan awal atau pembatalan.
-  if (in_array('Dikerjakan', $statusBerikutnya, true)) {
+  // Reguler tidak dapat meminta persetujuan atau mulai dikerjakan jika ada Express aktif.
+  // Jangan mengubah status lama, dan tetap izinkan pengecekan awal serta pembatalan.
+  if (($servis['jenis_layanan'] ?? '') === 'Reguler'
+    && array_intersect($statusBerikutnya, ['Menunggu Persetujuan', 'Dikerjakan'])) {
     try {
-      $stmtPrioritas = $pdo->prepare('SELECT public.fn_get_prioritas_servis(CAST(:k AS integer))');
-      $stmtPrioritas->execute(['k' => $idKaryawan]);
-      $notaPrioritas = $stmtPrioritas->fetchColumn();
+      if (adaExpressAktifTeknisi($pdo, $idKaryawan)) {
+        $statusBerikutnya = array_values(array_diff($statusBerikutnya, ['Menunggu Persetujuan', 'Dikerjakan']));
+        $infoPrioritas = 'Prioritas Express: selesaikan atau batalkan servis Express aktif terlebih dahulu.';
+      }
+    } catch (PDOException $e) {
+      error_log('edit_servis.php (prioritas Express): ' . $e->getMessage());
+      $statusBerikutnya = array_values(array_diff($statusBerikutnya, ['Menunggu Persetujuan', 'Dikerjakan']));
+      $infoPrioritas = 'Prioritas antrean belum dapat diperiksa. Muat ulang halaman.';
+    }
+  }
+
+  // Untuk Express, FIFO juga membatasi permintaan persetujuan. Express terawal
+  // yang belum mendapat keputusan tetap menjadi prioritas dan tidak boleh dilewati.
+  $statusPerluPrioritas = ($servis['jenis_layanan'] ?? '') === 'Express'
+    ? ['Menunggu Persetujuan', 'Dikerjakan'] : ['Dikerjakan'];
+  if (array_intersect($statusBerikutnya, $statusPerluPrioritas)) {
+    try {
+      $notaPrioritas = notaPrioritasTeknisi($pdo, $idKaryawan);
       if ($notaPrioritas !== $nota) {
-        $statusBerikutnya = array_values(array_diff($statusBerikutnya, ['Dikerjakan']));
-        $infoPrioritas = $notaPrioritas
+        $statusBerikutnya = array_values(array_diff($statusBerikutnya, $statusPerluPrioritas));
+        $infoPrioritas = $notaPrioritas !== null
           ? 'Prioritas antrean: selesaikan atau proses nota ' . $notaPrioritas . ' terlebih dahulu.'
           : 'Belum ada servis yang siap dikerjakan.';
       }
     } catch (PDOException $e) {
       error_log('edit_servis.php (prioritas): ' . $e->getMessage());
-      $statusBerikutnya = array_values(array_diff($statusBerikutnya, ['Dikerjakan']));
+      $statusBerikutnya = array_values(array_diff($statusBerikutnya, $statusPerluPrioritas));
       $infoPrioritas = 'Prioritas antrean belum dapat diperiksa. Muat ulang halaman.';
     }
   }
@@ -498,6 +567,7 @@ require_once __DIR__ . '/../includes/header.php';
       name="csrf_edit_servis"
       value="<?= e($_SESSION['csrf_edit_servis']) ?>">
     <input type="hidden" name="snapshot_pemeriksaan" value="<?= e($snapshotForm) ?>">
+    <input type="hidden" name="snapshot_pemakaian" value="<?= e(sipSnapshotSparepart($sparepartTerpakai)) ?>">
     <!-- GRID UTAMA -->
     <div class="grid grid-cols-1 gap-5 xl:grid-cols-3 xl:items-stretch">
       <!-- KOLOM 1: PELANGGAN DAN RIWAYAT -->
@@ -628,22 +698,11 @@ require_once __DIR__ . '/../includes/header.php';
               <label class="mb-1.5 block text-sm font-bold text-blue-darker">
                 Kondisi Awal Unit
               </label>
-              <?php if ($bisaUbahPemeriksaan): ?>
-                <select name="kondisi_awal_unit" id="kondisiAwalUnit" required class="w-full rounded-xl border border-gray-200 bg-tosca-dark px-3 py-3 text-center text-xs font-semibold text-white-light focus:outline-none">
-                  <?php if (!in_array($nilaiKondisiAwal, ['Hidup', 'Mati', 'Blank'], true)): ?>
-                    <option value="" selected>Pilih kondisi</option>
-                  <?php endif; ?>
-                  <?php foreach (['Hidup', 'Mati', 'Blank'] as $kondisi): ?>
-                    <option value="<?= e($kondisi) ?>" <?= $nilaiKondisiAwal === $kondisi ? 'selected' : '' ?>><?= e($kondisi) ?></option>
-                  <?php endforeach; ?>
-                </select>
-              <?php else: ?>
                 <input
                   type="text"
                   value="<?= e((string) $servis['kondisi_awal_unit']) ?>"
                   readonly
                   class="w-full rounded-xl border border-gray-200 bg-tosca-dark px-3 py-3 text-center text-xs font-semibold text-white-light focus:outline-none">
-              <?php endif; ?>
             </div>
           </div>
           <!-- MEREK DAN SPESIFIKASI -->
@@ -747,7 +806,7 @@ require_once __DIR__ . '/../includes/header.php';
                     </svg>
                   </button>
                 </div>
-                <p class="mt-1 text-xs text-gray-500">Pilih hanya komponen yang diperiksa. Kosongkan jika tidak relevan.</p>
+                <p class="mt-1 text-xs text-gray-500">Hasil pemeriksaan awal dari Admin. Tidak dapat diubah oleh Teknisi.</p>
               </div>
               <div class="cek-fisik-body px-6 py-4">
                 <div class="cek-fisik-grid">
@@ -755,66 +814,79 @@ require_once __DIR__ . '/../includes/header.php';
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Mur / Baut</span><select data-cek="Mur / Baut" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Mur / Baut">
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Baterai</span><select data-cek="Baterai" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Baterai">
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Port</span><select data-cek="Port" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Port">
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Engsel</span><select data-cek="Engsel" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Engsel">
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Keyboard</span><select data-cek="Keyboard" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Keyboard">
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Layar</span><select data-cek="Layar" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Layar">
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Charger / Adaptor</span><select data-cek="Charger / Adaptor" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Charger / Adaptor">
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Touchpad</span><select data-cek="Touchpad" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Touchpad">
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Storage</span><select data-cek="Storage" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Storage">
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Speaker</span><select data-cek="Speaker" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Speaker">
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>WiFi</span><select data-cek="WiFi" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi WiFi">
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Segel</span><select data-cek="Segel" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker" aria-label="Kondisi Segel">
                       <option value="">Belum dicek</option>
                       <option value="B">Baik</option>
                       <option value="C">Cacat</option>
+                      <option value="N">Tidak Berlaku</option>
                     </select></label>
                   <label class="flex items-center justify-between gap-2 text-xs text-blue-darker"><span>Pernah dibongkar</span><select id="cekPernahBongkar" class="rounded-xl border border-white-active bg-white-light px-2 py-2 text-xs text-blue-darker">
                       <option value="">Belum dicek</option>
@@ -836,13 +908,11 @@ require_once __DIR__ . '/../includes/header.php';
                 </div>
               </div>
             </dialog>
-            <textarea id="catatanCekFisik" name="catatan_cek_fisik" rows="2" maxlength="255"
-              <?= $bisaUbahPemeriksaan ? '' : 'readonly' ?>
-              placeholder="Catatan pemeriksaan kondisi awal (opsional)"
+            <textarea id="catatanCekFisik" rows="2" maxlength="255"
+              readonly
+              placeholder="Catatan awal dari Admin"
               class="w-full resize-none rounded-xl border border-[#B8B0A6] bg-white-light px-4 py-3 text-sm text-gray-600 focus:outline-none focus:border-tosca-dark"><?= e($nilaiCatatanFisik) ?></textarea>
-            <?php if ($bisaUbahPemeriksaan): ?>
-              <p class="mt-1 text-xs text-gray-500">Klik Simpan Perubahan untuk menyimpan hasil pemeriksaan, tanpa perlu mengubah status.</p>
-            <?php endif; ?>
+            <p class="mt-1 text-xs text-gray-500">Catatan awal dari Admin bersifat read-only. Tambahkan temuan baru melalui Keterangan progres servis.</p>
           </div>
         </div>
       </section>
@@ -869,7 +939,7 @@ require_once __DIR__ . '/../includes/header.php';
               for="keterangan"
               class="mb-1.5 block text-sm font-bold text-blue-darker">
               Keterangan
-              <span class="text-xs font-normal text-gray-400">(Opsional)</span>
+              <span id="labelKeteranganStatus" class="text-xs font-normal text-gray-400">(Opsional)</span>
             </label>
             <textarea
               id="keterangan"
@@ -877,8 +947,15 @@ require_once __DIR__ . '/../includes/header.php';
               <?= $bisaUbahPemeriksaan ? '' : 'readonly' ?>
               maxlength="255"
               rows="2"
-              placeholder="Tambahkan keterangan perubahan status jika diperlukan..."
+              placeholder="Tambahkan keterangan progres servis..."
               class="w-full resize-none rounded-xl border border-[#B8B0A6] bg-white-light px-4 py-3 text-sm text-blue-darker focus:border-tosca-dark focus:outline-none"><?= e($nilaiKeterangan ?? '') ?></textarea>
+            <?php if ($bisaUbahPemeriksaan): ?>
+              <p class="mt-1.5 text-xs text-gray-500">Keterangan baru dapat disimpan tanpa mengubah status servis.</p>
+            <?php endif; ?>
+          </div>
+          <div id="peringatanPembatalan" hidden class="rounded-xl border border-danger p-3 text-sm text-blue-darker" style="margin-bottom:0">
+            <p class="mb-2 font-medium text-danger">Pembatalan bersifat final. Sparepart yang masih tercatat (<?= count($sparepartTerpakai) ?> detail, Rp <?= number_format($totalBiayaSparepart, 0, ',', '.') ?>) tetap mengurangi stok dan masuk tagihan. Hapus pemakaian terlebih dahulu hanya jika barang benar-benar dikembalikan ke stok.</p>
+            <label class="flex items-start gap-2 text-xs font-medium"><input type="checkbox" id="konfirmasiSparepartBatal" name="konfirmasi_sparepart" value="1" disabled> Saya memastikan pemakaian sparepart sudah sesuai kondisi fisik.</label>
           </div>
           <!-- ESTIMASI DAN STATUS -->
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -893,6 +970,7 @@ require_once __DIR__ . '/../includes/header.php';
                 name="estimasi_selesai"
                 <?= $bisaUbahPemeriksaan ? '' : 'readonly' ?>
                 type="date"
+                min="<?= e(substr((string) ($servis['tanggal_masuk'] ?? ''), 0, 10)) ?>"
                 value="<?= e(
                           $servis['estimasi_pengambilan']
                             ? substr(
@@ -1103,6 +1181,7 @@ require_once __DIR__ . '/../includes/header.php';
         id="pesanKonfirmasiStatus"
         class="mb-3 text-sm leading-relaxed text-gray-600">
       </p>
+      <p id="pesanStokKonfirmasi" hidden class="mb-3 text-sm font-medium text-danger">Sparepart yang masih tercatat tidak dikembalikan otomatis. Pastikan seluruh pengembalian sudah dilakukan.</p>
       <p class="mb-7 text-xs font-medium text-orange-dark">
         Pastikan status sudah benar. Perubahan tidak dapat dikembalikan ke status sebelumnya.
       </p>
@@ -1207,6 +1286,30 @@ require_once __DIR__ . '/../includes/header.php';
   }
 </style>
 <script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('formEditServis');
+    const status = document.getElementById('status_pengerjaan');
+    const reason = document.getElementById('keterangan');
+    if (!form || !status || !reason || status.disabled) return;
+    const warning = document.getElementById('peringatanPembatalan');
+    const confirm = document.getElementById('konfirmasiSparepartBatal');
+    const label = document.getElementById('labelKeteranganStatus');
+    const modalWarning = document.getElementById('pesanStokKonfirmasi');
+    function sync() {
+      const cancel = status.value === 'Dibatalkan' && status.value !== form.dataset.statusAwal;
+      warning.hidden = !cancel;
+      modalWarning.hidden = !cancel;
+      confirm.disabled = !cancel;
+      confirm.required = cancel;
+      if (!cancel) confirm.checked = false;
+      reason.required = cancel;
+      reason.setCustomValidity(cancel && !reason.value.trim() ? 'Alasan pembatalan wajib diisi.' : '');
+      label.textContent = cancel ? '(Wajib untuk pembatalan)' : '(Opsional)';
+    }
+    status.addEventListener('change', sync);
+    reason.addEventListener('input', sync);
+    sync();
+  });
   document.addEventListener("DOMContentLoaded", () => {
     const catatan = document.getElementById("catatanCekFisik");
     const panel = document.getElementById('cekFisikCepat');
@@ -1240,10 +1343,10 @@ require_once __DIR__ . '/../includes/header.php';
       let pernah = '';
       const notes = [];
       for (const line of catatan.value.replace(/\r\n?/g, '\n').split('\n')) {
-        const match = line.match(/^(Baik|Cacat): (.+)$/);
+        const match = line.match(/^(Baik|Cacat|Tidak Berlaku): (.+)$/);
         const items = match ? match[2].split(', ') : [];
         if (match && items.every(n => names.includes(n))) {
-          items.forEach(n => state.set(n, match[1] === 'Baik' ? 'B' : 'C'));
+          items.forEach(n => state.set(n, match[1] === 'Baik' ? 'B' : (match[1] === 'Cacat' ? 'C' : 'N')));
         } else if (/^Pernah dibongkar: (Ya|Tidak)$/.test(line)) {
           pernah = line.split(': ')[1];
         } else {
@@ -1259,7 +1362,7 @@ require_once __DIR__ . '/../includes/header.php';
 
     function syncCek() {
       const data = baca();
-      count.textContent = `${data.state.size}/${fields.length} diperiksa`;
+      count.textContent = `${data.state.size}/${fields.length} diisi`;
     }
 
     function isiDraft() {
@@ -1274,7 +1377,8 @@ require_once __DIR__ . '/../includes/header.php';
     function ringkasanDraft() {
       const baik = fields.filter(el => el.value === 'B').map(el => el.dataset.cek);
       const cacat = fields.filter(el => el.value === 'C').map(el => el.dataset.cek);
-      return [baik.length ? `Baik: ${baik.join(', ')}` : '', cacat.length ? `Cacat: ${cacat.join(', ')}` : '', bongkar.value ? `Pernah dibongkar: ${bongkar.value}` : '', tambahan.value].filter(Boolean).join('\n');
+      const tidakBerlaku = fields.filter(el => el.value === 'N').map(el => el.dataset.cek);
+      return [baik.length ? `Baik: ${baik.join(', ')}` : '', cacat.length ? `Cacat: ${cacat.join(', ')}` : '', tidakBerlaku.length ? `Tidak Berlaku: ${tidakBerlaku.join(', ')}` : '', bongkar.value ? `Pernah dibongkar: ${bongkar.value}` : '', tambahan.value].filter(Boolean).join('\n');
     }
 
     function validasiDraft() {

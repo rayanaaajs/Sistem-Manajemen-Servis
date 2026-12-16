@@ -98,7 +98,7 @@ require_once __DIR__ . '/../includes/header.php';
   <div id="customRangeWrap">
     <button type="button" data-range="custom" aria-controls="formRentangCustom" aria-expanded="false" class="px-6 py-2.5 rounded-full bg-white-light text-gray-600 border border-gray-200 text-xs font-medium hover:bg-gray-50 transition">
       <span class="inline-flex items-center gap-2">
-        <span><?= e($rentang === 'custom' ? $labelPeriode : 'Custom') ?></span>
+        <span><?= e($rentang === 'custom' ? $labelPeriode : 'Rentang Tanggal') ?></span>
         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <rect x="3" y="5" width="18" height="16" rx="2" />
           <path d="M16 3v4M8 3v4M3 10h18" />
@@ -187,8 +187,11 @@ require_once __DIR__ . '/../includes/header.php';
 
       <!-- BEBAN TEKNISI -->
       <div class="lg:col-span-2 bg-white-light rounded-3xl p-6 border border-gray-200 flex flex-col h-[320px] min-h-0">
-        <h2 class="text-md font-semibold text-blue-darker tracking-tight mb-7">Beban Teknisi</h2>
+        <h2 class="text-md font-semibold text-blue-darker tracking-tight mb-7" title="Jumlah unit aktif saat ini, khusus teknisi berstatus Aktif">Beban Teknisi</h2>
         <div class="space-y-6 min-h-0 flex-1 overflow-y-auto pr-2 dashboard-scroll" tabindex="0" aria-label="Daftar beban teknisi, dapat digulir">
+          <?php if (!$beban_teknisi): ?>
+            <p class="text-sm text-gray-500">Tidak ada teknisi aktif.</p>
+          <?php endif; ?>
           <?php foreach ($beban_teknisi as $bt):
             $persen = min(($bt['unit'] / $max_beban_teknisi) * 100, 100);
           ?>
@@ -390,10 +393,13 @@ require_once __DIR__ . '/../includes/header.php';
 
       <div class="my-6 border-t border-gray-400"></div>
 
-      <h3 class="text-[16px] font-semibold text-blue-darker tracking-tight mb-5">Jumlah Pekerjaan Teknisi</h3>
+      <h3 class="text-[16px] font-semibold text-blue-darker tracking-tight mb-5" title="Jumlah nota berdasarkan waktu pertama berstatus Selesai dan teknisi pada tracking. Teknisi nonaktif tampil jika menyelesaikan servis pada bagian lampau periode terpilih.">Jumlah Pekerjaan Teknisi Selesai</h3>
       <div class="space-y-4 text-[14px]">
-        <?php foreach ($pekerjaan_teknisi as $nama_tek => $jml): ?>
-          <div class="flex justify-between items-center text-gray-700"><span class="font-medium"><?= e($nama_tek) ?> :</span><span class="font-bold text-[#1C2434]"><?= e($jml) ?></span></div>
+        <?php if (!$pekerjaan_teknisi): ?>
+          <p class="text-sm text-gray-500">Tidak ada teknisi aktif atau pekerjaan selesai historis pada periode ini.</p>
+        <?php endif; ?>
+        <?php foreach ($pekerjaan_teknisi as $pekerjaan): ?>
+          <div class="flex justify-between items-center text-gray-700"><span class="font-medium"><?= e($pekerjaan['nama']) ?> :</span><span class="font-bold text-[#1C2434]"><?= e($pekerjaan['jumlah']) ?></span></div>
         <?php endforeach; ?>
       </div>
 
@@ -427,7 +433,7 @@ require_once __DIR__ . '/../includes/header.php';
         <!-- Progress Sparepart -->
         <div>
           <div class="flex justify-between items-center text-sm font-semibold mb-2">
-            <span class="text-gray-700">Sparepart</span>
+            <span class="text-gray-700">Sparepart Terpakai</span>
             <span class="text-blue-darker font-bold"><?= e($total_sparepart) ?> item</span>
           </div>
           <div class="w-full h-3 bg-[#F4F5F7] rounded-full overflow-hidden">

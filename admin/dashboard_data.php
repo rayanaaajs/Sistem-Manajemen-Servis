@@ -241,9 +241,7 @@ $urlHalamanSelesai = static function (int $halaman) use ($parameterRentang, $sel
 };
 
 try {
-    // Seluruh rekap + pendapatan dibaca sekali. Omzet adalah nilai nota
-    // LUNAS dari servis yang masuk dalam rentang tanggal, bukan kas berdasarkan
-    // tanggal bayar (karena belum tersedia kolom tanggal_pembayaran).
+    // Rekap operasional mengikuti tanggal masuk; omzet mengikuti waktu pelunasan WIB.
     $stmt = $pdo->prepare(<<<'SQL'
         SELECT
             COUNT(*) FILTER (WHERE s.tanggal_masuk >= ? AND s.tanggal_masuk < ?) AS masuk,
@@ -253,14 +251,17 @@ try {
             COUNT(*) FILTER (WHERE s.status_pengerjaan = 'Selesai' AND s.tanggal_masuk >= ? AND s.tanggal_masuk < ?) AS selesai_dari_masuk,
             COALESCE(SUM(s.jumlah_sparepart) FILTER (WHERE s.tanggal_masuk >= ? AND s.tanggal_masuk < ?), 0) AS jumlah_sparepart,
             COALESCE(SUM(CASE WHEN s.status_pembayaran = 'Lunas'
-                               AND s.tanggal_masuk >= ? AND s.tanggal_masuk < ?
+                               AND v.tanggal_pembayaran >= (CAST(? AS timestamp) AT TIME ZONE 'Asia/Jakarta')
+                               AND v.tanggal_pembayaran < (CAST(? AS timestamp) AT TIME ZONE 'Asia/Jakarta')
                               THEN s.total_biaya
                               ELSE 0 END), 0) AS omzet,
             COALESCE(SUM(CASE WHEN s.status_pembayaran = 'Lunas'
-                               AND s.tanggal_masuk >= ? AND s.tanggal_masuk < ?
+                               AND v.tanggal_pembayaran >= (CAST(? AS timestamp) AT TIME ZONE 'Asia/Jakarta')
+                               AND v.tanggal_pembayaran < (CAST(? AS timestamp) AT TIME ZONE 'Asia/Jakarta')
                               THEN s.total_biaya
                               ELSE 0 END), 0) AS omzet_lalu
         FROM public.vw_ringkasan_servis AS s
+        LEFT JOIN public.validasi AS v ON v.no_nota = s.no_nota
     SQL);
     $stmt->execute([
         $awal,
@@ -394,46 +395,66 @@ try {
         ? min(100, round(($selesaiDariMasuk / $jumlahMasuk) * 100))
         : 0;
 
-    // Semua teknisi (termasuk yang belum ditugaskan) tampil berdasarkan database.
+    // Badge dan beban: hanya teknisi berstatus Aktif saat ini.
+    // Produktivitas: satu nota per kejadian Selesai pertama, menurut waktu
+    // dan teknisi yang tercatat pada tracking, bukan tanggal masuk/penugasan terkini.
+    // Nonaktif hanya tampil jika ada penyelesaian pada bagian historis rentang.
+    $akhirHistoris = $akhirRentang < $hariIni ? $akhirRentang : $hariIni;
+    $adaPeriodeHistoris = $awalRentang < $akhirHistoris;
     $stmt = $pdo->prepare(<<<'SQL'
-        WITH beban_tinggi AS (
-            SELECT id_karyawan
+        WITH selesai_pertama AS (
+            SELECT t.no_nota, t.id_karyawan, t.waktu_update,
+                   ROW_NUMBER() OVER (PARTITION BY t.no_nota ORDER BY t.waktu_update ASC, t.id_tracking ASC) AS urutan
+            FROM public.tracking_servis AS t
+            WHERE t.status_pengerjaan = 'Selesai'
+        ), rekap_pekerjaan AS (
+            SELECT id_karyawan, COUNT(*) AS selesai,
+                   COUNT(*) FILTER (WHERE waktu_update < ?) AS historis
+            FROM selesai_pertama
+            WHERE urutan = 1 AND waktu_update >= ? AND waktu_update < ?
+            GROUP BY id_karyawan
+        ), rekap_beban AS (
+            SELECT id_karyawan, COUNT(*) AS aktif
             FROM public.servis
             WHERE status_pengerjaan IN ('Menunggu', 'Diterima', 'Menunggu Persetujuan', 'Dikerjakan')
-              AND id_karyawan IS NOT NULL
             GROUP BY id_karyawan
-            HAVING COUNT(*) > 5
         )
-        SELECT k.nama_karyawan AS nama,
-               COUNT(s.no_nota) FILTER (WHERE s.tanggal_masuk >= ? AND s.tanggal_masuk < ?) AS semua,
-               COUNT(s.no_nota) FILTER (
-                   WHERE s.status_pengerjaan IN ('Menunggu', 'Diterima', 'Menunggu Persetujuan', 'Dikerjakan')
-               ) AS aktif,
-               CASE WHEN bt.id_karyawan IS NOT NULL THEN 1 ELSE 0 END AS beban_tinggi
+        SELECT k.id_karyawan, k.nama_karyawan AS nama,
+               CASE WHEN LOWER(TRIM(COALESCE(k.status, ''))) = 'aktif' THEN 1 ELSE 0 END AS status_aktif,
+               COALESCE(p.selesai, 0) AS selesai,
+               COALESCE(p.historis, 0) AS historis,
+               COALESCE(b.aktif, 0) AS aktif
         FROM public.karyawan AS k
-        LEFT JOIN public.servis AS s ON s.id_karyawan = k.id_karyawan
-        LEFT JOIN beban_tinggi AS bt ON bt.id_karyawan = k.id_karyawan
-        WHERE k.peran = 'Teknisi'
-        GROUP BY k.id_karyawan, k.nama_karyawan, bt.id_karyawan
-        ORDER BY aktif DESC, k.nama_karyawan ASC
+        LEFT JOIN rekap_pekerjaan AS p ON p.id_karyawan = k.id_karyawan
+        LEFT JOIN rekap_beban AS b ON b.id_karyawan = k.id_karyawan
+        WHERE LOWER(TRIM(k.peran)) = 'teknisi'
+        ORDER BY aktif DESC, k.nama_karyawan ASC, k.id_karyawan ASC
     SQL);
-    $stmt->execute([$awal, $akhir]);
+    $stmt->execute([$fmtTimestamp($akhirHistoris), $awal, $akhir]);
     $teknisi = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    foreach ($teknisi as $i => $row) {
+    $jumlahTeknisiAktif = 0;
+    foreach ($teknisi as $row) {
         $nama = (string) $row['nama'];
         $aktif = (int) $row['aktif'];
-        $beban_teknisi[] = [
-            'nama' => $nama,
-            'unit' => $aktif,
-            'warna' => (int) $row['beban_tinggi'] === 1 ? 'bg-orange' : 'bg-tosca',
-        ];
-        $pekerjaan_teknisi[$nama] = (int) $row['semua'];
-        $max_beban_teknisi = max($max_beban_teknisi, $aktif);
+        $statusAktif = (int) $row['status_aktif'] === 1;
+        if ($statusAktif) {
+            $jumlahTeknisiAktif++;
+            $beban_teknisi[] = [
+                'nama' => $nama,
+                'unit' => $aktif,
+                'warna' => $aktif > 5 ? 'bg-orange' : 'bg-tosca',
+            ];
+            $max_beban_teknisi = max($max_beban_teknisi, $aktif);
+        }
+        if ($statusAktif || ($adaPeriodeHistoris && (int) $row['historis'] > 0)) {
+            // Simpan per baris/ID agar nama yang sama tidak saling menimpa.
+            $pekerjaan_teknisi[] = ['nama' => $nama, 'jumlah' => (int) $row['selesai']];
+        }
     }
     $stat_dikerjakan = [
         'total' => $jumlahDikerjakan,
         'label_bawah' => 'Menunggu: ' . $jumlahMenunggu,
-        'badge' => count($teknisi) . ' Teknisi',
+        'badge' => $jumlahTeknisiAktif . ' Teknisi',
     ];
 
     // Pemakaian sparepart dari nota masuk pada periode terpilih.
@@ -483,7 +504,15 @@ try {
                s.status_pengambilan
         FROM public.vw_ringkasan_servis AS s
         {$kondisiSelesai}
-        ORDER BY s.tanggal_masuk DESC, s.no_nota DESC
+        ORDER BY (
+            SELECT MIN(t.waktu_update)
+            FROM public.tracking_servis AS t
+            WHERE t.no_nota = s.no_nota
+              AND t.status_pengerjaan = s.status_pengerjaan
+              AND t.status_pengerjaan IN ('Selesai', 'Dibatalkan')
+        ) ASC NULLS LAST,
+        s.tanggal_masuk ASC,
+        s.no_nota ASC
         LIMIT :batas OFFSET :offset
     SQL);
 
@@ -514,9 +543,10 @@ try {
             FROM public.tracking_servis
             WHERE no_nota = s.no_nota
               AND status_pengerjaan = 'Menunggu Persetujuan'
-              -- Catatan pemeriksaan bukan permintaan persetujuan pekerjaan tambahan.
+              -- Gunakan entri awal status Menunggu Persetujuan (transisi satu arah).
+              -- Catatan progres selanjutnya tidak mengganti isi/waktu permintaan awal.
               AND COALESCE(keterangan, '') <> 'Pemeriksaan kondisi awal diperbarui.'
-            ORDER BY waktu_update DESC, id_tracking DESC
+            ORDER BY id_tracking ASC
             LIMIT 1
         ) AS t ON TRUE
         WHERE s.status_pengerjaan = 'Menunggu Persetujuan'

@@ -56,7 +56,7 @@ $search_placeholder = $search_placeholder ?? 'Cari nomor nota';
             <img src="<?= $base ?>assets/img/logo-text.png" alt="Singhasari Computer Logo" class="w-35 mb-3">
         </div>
         <!-- Navigation Menu -->
-        <nav class="flex-1 px-5 mt-4 space-y-2">
+        <nav class="flex-1 px-5 mt-4 space-y-2<?= $is_admin ? ' overflow-y-auto' : '' ?>">
             <!-- Link Dashboard (admin/dashboard.php atau teknisi/dashboard.php) -->
             <a href="/<?= e($folder_role) ?>/dashboard"
                 class="flex items-center gap-4 px-4 py-3.5 rounded-xl font-medium transition-all <?= (strtolower($active_menu ?? '') === 'dashboard' || $currentPage === 'dashboard.php') ? 'bg-orange text-white-light' : 'text-gray-300 hover:text-white-light hover:bg-white/10' ?>">
@@ -108,6 +108,17 @@ $search_placeholder = $search_placeholder ?? 'Cari nomor nota';
                 </svg>
                 Sparepart
             </a>
+
+            <?php if ($is_admin): ?>
+                <a href="/admin/tipe-sparepart"
+                    class="flex items-center gap-4 px-4 py-3.5 rounded-xl font-medium transition-all <?= ($currentPage === 'tipe_sparepart.php') ? 'bg-orange text-white-light' : 'text-gray-300 hover:text-white-light hover:bg-white/10' ?>">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" class="shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M20 13.5 12 21l-9-9V3h9l8 8a2 2 0 0 1 0 2.5Z" />
+                        <circle cx="7.5" cy="7.5" r="1" />
+                    </svg>
+                    <span style="white-space: nowrap; font-size: 16px;">Tipe Sparepart</span>
+                </a>
+            <?php endif; ?>
 
             <?php if (in_array($role, ['admin', 'teknisi'], true)): ?>
                 <a href="/admin/riwayat"

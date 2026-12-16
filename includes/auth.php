@@ -1,29 +1,33 @@
-
 <?php
 require_once __DIR__ . '/session.php';
 header('Cache-Control: no-store');
 
-// Validasi sesi login
+// Heartbeat memakai respons JSON, halaman biasa tetap diarahkan ke login.
+function sipasti_auth_gagal(string $pesan, int $kode = 401): void
+{
+    if (defined('SIPASTI_SESSION_JSON') && SIPASTI_SESSION_JSON) {
+        http_response_code($kode);
+        header('Content-Type: application/json; charset=UTF-8');
+        echo json_encode(['ok' => false, 'message' => $pesan]);
+        exit;
+    }
+    if ($kode === 503) {
+        http_response_code(503);
+        exit($pesan);
+    }
+    header('Location: /login', true, 303);
+    exit;
+}
+
 if (!isset($_SESSION['user_id'])) {
-    header('Location: /login');
-    exit;
+    sipasti_auth_gagal('Sesi login tidak tersedia. Silakan masuk kembali.');
 }
 
-// Idle timeout: 30 menit
-$__batas_idle = 30 * 60;
-
-if (time() - ($_SESSION['aktif_terakhir'] ?? 0) > $__batas_idle) {
-    $_SESSION = [];
-    session_regenerate_id(true);
-
-    $_SESSION['auth_error'] =
-        'Sesi berakhir karena tidak aktif. Silakan masuk lagi.';
-
-    header('Location: /login');
-    exit;
+if (sipasti_sisa_sesi() <= 0) {
+    $pesan = 'Sesi berakhir karena tidak aktif. Silakan masuk lagi.';
+    sipasti_akhiri_sesi($pesan);
+    sipasti_auth_gagal($pesan);
 }
-
-$_SESSION['aktif_terakhir'] = time();
 
 // Identifikasi role dan halaman
 $__role = strtolower((string) ($_SESSION['role'] ?? ''));
@@ -58,10 +62,14 @@ try {
     $stmtAuth->execute(['id'=>(int)$_SESSION['user_id']]);
     $akunAuth = $stmtAuth->fetch(PDO::FETCH_ASSOC);
     if (!$akunAuth || strtolower(trim((string)($akunAuth['status'] ?? 'Aktif'))) !== 'aktif' || strtolower((string)$akunAuth['peran']) !== $__role) {
-        $_SESSION = []; session_regenerate_id(true);
-        $_SESSION['auth_error'] = 'Akun tidak aktif atau hak akses berubah. Silakan masuk kembali.';
-        header('Location: /login'); exit;
+        $pesan = 'Akun tidak aktif atau hak akses berubah. Silakan masuk kembali.';
+        sipasti_akhiri_sesi($pesan);
+        sipasti_auth_gagal($pesan);
     }
 } catch (PDOException $e) {
-    error_log('auth.php: '.$e->getMessage()); http_response_code(503); exit('Layanan sementara tidak tersedia.');
+    error_log('auth.php: '.$e->getMessage());
+    sipasti_auth_gagal('Layanan sementara tidak tersedia.', 503);
 }
+
+// Perpanjang hanya sesudah akun dan hak akses berhasil diverifikasi.
+$_SESSION['aktif_terakhir'] = time();
