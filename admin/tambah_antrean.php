@@ -876,7 +876,8 @@ require_once __DIR__ . '/../includes/helpers.php';
           value="<?= oldAntreanHtml('jenis_layanan') ?>" />
         <div id="wrapperBiayaExpress" class="mt-3" <?= oldAntrean('jenis_layanan') === 'Express' ? '' : 'hidden' ?>>
           <label for="inputBiayaExpress" class="block text-sm font-bold text-blue-darker mb-2">Biaya Layanan Express (Rp)</label>
-          <input type="text" inputmode="numeric" pattern="[0-9]{1,10}" maxlength="10"
+          <input type="text" inputmode="numeric" pattern="[0-9]{1,10}"
+            title="Biaya Express harus berupa angka bulat nonnegatif, maksimal 10 digit."
             name="biaya_urgent" id="inputBiayaExpress"
             value="<?= oldAntreanHtml('biaya_urgent') ?>" placeholder="Masukkan biaya Express"
             <?= oldAntrean('jenis_layanan') === 'Express' ? 'required' : 'disabled' ?>
@@ -1246,6 +1247,7 @@ require_once __DIR__ . '/../includes/helpers.php';
     const infoBiayaLayanan = document.getElementById("infoBiayaLayanan");
     const inputBiayaExpress = document.getElementById("inputBiayaExpress");
     const wrapperBiayaExpress = document.getElementById("wrapperBiayaExpress");
+
     function sinkronBiayaExpress() {
       const express = inputLayanan.value === "Express";
       wrapperBiayaExpress.hidden = !express;
@@ -1471,8 +1473,8 @@ require_once __DIR__ . '/../includes/helpers.php';
       const data = baca();
       count.textContent = `${data.state.size}/${fields.length} diisi`;
       const wajib = true;
-      catatan.setCustomValidity(wajib && (data.state.size !== fields.length || data.duplikat)
-        ? 'Lengkapi 13 kondisi fisik tanpa duplikasi melalui checklist.' : '');
+      catatan.setCustomValidity(wajib && (data.state.size !== fields.length || data.duplikat) ?
+        'Lengkapi 13 kondisi fisik tanpa duplikasi melalui checklist.' : '');
     }
 
     function isiDraft() {
@@ -1495,8 +1497,8 @@ require_once __DIR__ . '/../includes/helpers.php';
       const jumlah = Array.from(ringkasanDraft()).length;
       const lengkap = fields.every(el => el.value !== '');
       panjang.textContent = `${jumlah}/255 karakter`;
-      const error = jumlah > 255 ? 'Maksimal 255 karakter. Ringkas catatan tambahan terlebih dahulu.'
-        : (!lengkap ? 'Lengkapi seluruh 13 kondisi fisik.' : '');
+      const error = jumlah > 255 ? 'Maksimal 255 karakter. Ringkas catatan tambahan terlebih dahulu.' :
+        (!lengkap ? 'Lengkapi seluruh 13 kondisi fisik.' : '');
       pesan.textContent = error;
       pesan.hidden = !error;
       return !error;
