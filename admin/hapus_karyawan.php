@@ -1,38 +1,26 @@
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/koneksi.php';
-
-$id_karyawan = (int)($_GET['id'] ?? 0);
-
-if ($id_karyawan <= 0) {
-    echo "<script>alert('ID Karyawan tidak valid!'); window.location.href='karyawan.php';</script>";
-    exit;
-}
-
-$logged_in_id = (int)($_SESSION['id_karyawan'] ?? $_SESSION['user_id'] ?? 0);
-if ($logged_in_id > 0 && $id_karyawan === $logged_in_id) {
-    echo "<script>alert('Akun yang sedang digunakan login tidak dapat dihapus!'); window.location.href='karyawan.php';</script>";
-    exit;
-}
-
+require_once __DIR__ . '/../includes/master_rules.php';
+masterAdmin();
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') { header('Allow: POST'); http_response_code(405); exit('Gunakan POST.'); }
+masterVerify();
 try {
-    // Cek apakah karyawan masih terhubung dengan data servis / riwayat tracking
-    $cekServis = $pdo->prepare("SELECT COUNT(*) FROM servis WHERE id_karyawan = :id");
-    $cekServis->execute(['id' => $id_karyawan]);
-
-    $cekTracking = $pdo->prepare("SELECT COUNT(*) FROM tracking_servis WHERE id_karyawan = :id");
-    $cekTracking->execute(['id' => $id_karyawan]);
-
-    if ((int)$cekServis->fetchColumn() > 0 || (int)$cekTracking->fetchColumn() > 0) {
-        echo "<script>alert('Karyawan tidak dapat dihapus karena masih memiliki riwayat penanganan servis. Ubah statusnya menjadi Nonaktif melalui menu Edit.'); window.location.href='karyawan.php';</script>";
-        exit;
+    $id = masterId($_POST['id'] ?? null);
+    if ($id === (int)$_SESSION['user_id']) throw new DomainException('Akun sendiri tidak dapat dihapus.');
+    $pdo->beginTransaction(); sipLock($pdo);
+    $stmt = $pdo->prepare('SELECT peran FROM karyawan WHERE id_karyawan=:id FOR UPDATE');
+    $stmt->execute(['id'=>$id]); $row=$stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$row || strtolower((string)$row['peran']) !== 'teknisi') throw new DomainException('Karyawan tidak dapat dihapus: akun admin atau pernah memiliki servis.');
+    foreach (['servis','tracking_servis'] as $table) {
+        $stmt=$pdo->prepare("SELECT 1 FROM $table WHERE id_karyawan=:id LIMIT 1");
+        $stmt->execute(['id'=>$id]); if ($stmt->fetchColumn()) throw new DomainException('Karyawan memiliki riwayat servis.');
     }
-
-    $stmt = $pdo->prepare("DELETE FROM karyawan WHERE id_karyawan = :id");
-    $stmt->execute(['id' => $id_karyawan]);
-
-    echo "<script>alert('Data karyawan berhasil dihapus permanen!'); window.location.href='karyawan.php';</script>";
-} catch (PDOException $e) {
-    echo "<script>alert('Gagal menghapus data: " . addslashes($e->getMessage()) . "'); window.location.href='karyawan.php';</script>";
+    $stmt=$pdo->prepare('DELETE FROM karyawan WHERE id_karyawan=:id'); $stmt->execute(['id'=>$id]);
+    if ($stmt->rowCount()!==1) throw new DomainException('Karyawan tidak ditemukan.');
+    $pdo->commit(); masterRedirect('Karyawan berhasil dihapus.','/admin/karyawan');
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    error_log('hapus_karyawan.php: '.$e->getMessage());
+    masterRedirect($e instanceof DomainException ? $e->getMessage() : 'Gagal menghapus karyawan.','/admin/karyawan');
 }
-?>

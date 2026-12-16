@@ -1,23 +1,57 @@
 <?php
 require_once __DIR__ . '/../includes/auth.php';
+$role = strtolower((string)($_SESSION['role'] ?? ''));
+$isAdminKoreksi = $role === 'admin';
+if (!in_array($role, ['admin','teknisi'], true)) {
+    http_response_code(403);
+    exit('Akses ditolak.');
+}
+
 require_once __DIR__ . '/../includes/koneksi.php';
+require_once __DIR__ . '/../includes/antrean_rules.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: /teknisi/dashboard.php');
+    header('Location: ' . ($isAdminKoreksi ? '/admin/dashboard' : '/teknisi/dashboard'));
     exit;
 }
 
-$nota = trim((string) ($_POST['nota'] ?? ''));
+$nota = (is_string($_POST['nota'] ?? null) ? trim($_POST['nota']) : '');
 $idKaryawan = (int) ($_SESSION['user_id'] ?? 0);
 $idSparepart = filter_var($_POST['id_sparepart'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $jumlah = filter_var($_POST['jumlah'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-$tokenForm = (string) ($_POST['csrf_pakai_sparepart'] ?? '');
+$tokenForm = is_string($_POST['csrf_pakai_sparepart'] ?? null) ? $_POST['csrf_pakai_sparepart'] : '';
 $tokenSesi = (string) ($_SESSION['csrf_pakai_sparepart'] ?? '');
+
+// Jalur Admin terpisah dari pemakaian teknisi. Identitas selalu dari sesi.
+if ($isAdminKoreksi) {
+    sipVerifyCsrf();
+    try {
+        if ($nota === '' || strlen($nota)>10 || $idKaryawan<=0 || $idSparepart === false || $jumlah === false || $tokenForm === '' || $tokenSesi === '' || !hash_equals($tokenSesi,$tokenForm)) throw new DomainException('Data koreksi atau token tidak valid.');
+        $pdo->beginTransaction();
+        sipVerifikasiKoreksi($pdo, $nota);
+        $stmt = $pdo->prepare("CALL public.sp_koreksi_sparepart_finalisasi(CAST(:nota AS varchar), CAST(:aktor AS integer), 'Tambah', CAST(:id AS integer), CAST(:jumlah AS integer), CAST(NULL AS varchar))");
+        $stmt->execute(['nota'=>$nota,'aktor'=>$idKaryawan,'id'=>$idSparepart,'jumlah'=>$jumlah]);
+        $stmt->closeCursor();
+        $pdo->commit();
+        $_SESSION['flash_koreksi_sparepart'] = ['tipe'=>'success','pesan'=>'Sparepart berhasil ditambahkan. Stok dan tagihan telah diperbarui.'];
+        header('Location: ' . sipUrlFinalisasi($nota, $_POST), true, 303);
+        exit;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        $pesan = 'Gagal menyimpan koreksi sparepart. Silakan coba lagi.';
+        if ($e instanceof DomainException) $pesan = $e->getMessage();
+        elseif ($e instanceof PDOException && ($e->errorInfo[0] ?? '') === 'PZ001' && preg_match('/SIPASTI: ([^\r\n]+)/', (string)($e->errorInfo[2] ?? ''), $match)) $pesan = $match[1];
+        else error_log('Koreksi sparepart: ' . $e->getMessage());
+        $_SESSION['flash_pakai'] = ['tipe'=>'error','pesan'=>$pesan];
+        header('Location: ' . sipUrlFinalisasi($nota, $_POST, '/sparepart/pakai'), true, 303);
+        exit;
+    }
+}
 
 function redirectPakai(string $nota, string $pesan): never
 {
     $_SESSION['flash_pakai'] = ['tipe' => 'error', 'pesan' => $pesan];
-    header('Location: /sparepart/pakai.php?nota=' . urlencode($nota));
+    header('Location: /sparepart/pakai?nota=' . urlencode($nota));
     exit;
 }
 
@@ -34,68 +68,26 @@ if ($idSparepart === false || $jumlah === false) {
 try {
     $pdo->beginTransaction();
 
-    // Kunci servis dan sparepart untuk mencegah penambahan pada status akhir / stok minus.
-    $cekServis = $pdo->prepare("
-        SELECT status_pengerjaan FROM servis
-        WHERE no_nota = :nota AND id_karyawan = :karyawan
-        FOR UPDATE
-    ");
-    $cekServis->execute(['nota' => $nota, 'karyawan' => $idKaryawan]);
-    $status = $cekServis->fetchColumn();
-    if ($status === false) {
-        throw new DomainException('Servis tidak ditemukan atau bukan tugas Anda.');
-    }
-    if (in_array($status, ['Selesai', 'Dibatalkan'], true)) {
-        throw new DomainException('Servis sudah selesai atau dibatalkan. Sparepart tidak bisa ditambahkan.');
-    }
-
-    $cekSparepart = $pdo->prepare("
-        SELECT stok_tersedia, harga_satuan FROM sparepart
-        WHERE id_sparepart = :id FOR UPDATE
-    ");
-    $cekSparepart->execute(['id' => $idSparepart]);
-    $sparepart = $cekSparepart->fetch(PDO::FETCH_ASSOC);
-    if (!$sparepart) {
-        throw new DomainException('Sparepart tidak ditemukan.');
-    }
-    if ($jumlah > (int) $sparepart['stok_tersedia']) {
-        throw new DomainException('Stok tidak cukup. Stok tersedia: ' . $sparepart['stok_tersedia'] . ' unit.');
-    }
-
-    // Harga dihitung dari server, bukan dari atribut data-harga di browser.
-    $hargaSatuan = (string) $sparepart['harga_satuan'];
-    $kurangi = $pdo->prepare("
-        UPDATE sparepart
-        SET stok_tersedia = stok_tersedia - :jumlah
-        WHERE id_sparepart = :id AND stok_tersedia >= :jumlah_cek
-    ");
-    $kurangi->execute(['jumlah' => $jumlah, 'id' => $idSparepart, 'jumlah_cek' => $jumlah]);
-    if ($kurangi->rowCount() !== 1) {
-        throw new DomainException('Stok berubah. Silakan muat ulang halaman.');
-    }
-
-    $simpan = $pdo->prepare("
-        INSERT INTO detail_servis
-            (no_nota, id_sparepart, jumlah_dipakai, harga_satuan, subtotal_harga)
-        VALUES
-            (:nota, :id, :jumlah, :harga, CAST(:harga_total AS numeric) * :jumlah_total)
-    ");
-    $simpan->execute([
-        'nota' => $nota,
-        'id' => $idSparepart,
-        'jumlah' => $jumlah,
-        'harga' => $hargaSatuan,
-        'harga_total' => $hargaSatuan,
-        'jumlah_total' => $jumlah,
-    ]);
+    // Procedure mengunci dan memvalidasi servis, lalu mengubah stok dan detail secara atomik.
+    $stmt = $pdo->prepare('CALL public.sp_pakai_sparepart(CAST(:nota AS varchar), CAST(:karyawan AS integer), CAST(:sparepart AS integer), CAST(:jumlah AS integer))');
+    $stmt->execute(['nota' => $nota, 'karyawan' => $idKaryawan, 'sparepart' => $idSparepart, 'jumlah' => $jumlah]);
+    $stmt->closeCursor();
 
     $pdo->commit();
     $_SESSION['flash_servis'] = ['tipe' => 'success', 'pesan' => 'Sparepart berhasil ditambahkan. Stok otomatis berkurang.'];
-    header('Location: /teknisi/edit_servis.php?nota=' . urlencode($nota));
+    header('Location: /teknisi/edit-servis?nota=' . urlencode($nota));
     exit;
-} catch (DomainException $e) {
+} catch (PDOException $e) {
     if ($pdo->inTransaction()) $pdo->rollBack();
-    redirectPakai($nota, $e->getMessage());
+    $pesan = 'Gagal memproses pemakaian sparepart. Silakan coba lagi.';
+    if (($e->errorInfo[0] ?? '') === 'PZ001'
+        && preg_match('/SIPASTI: ([^\r\n]+)/', (string) ($e->errorInfo[2] ?? ''), $match)
+    ) {
+        $pesan = $match[1];
+    } else {
+        error_log('proses_pakai.php: ' . $e->getMessage());
+    }
+    redirectPakai($nota, $pesan);
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) $pdo->rollBack();
     error_log('proses_pakai.php: ' . $e->getMessage());

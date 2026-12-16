@@ -21,7 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $token = is_string($_POST['csrf_sparepart'] ?? null) ? $_POST['csrf_sparepart'] : '';
 if ($token === '' || !hash_equals((string) $_SESSION['csrf_sparepart'], $token)) {
     $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'Sesi formulir tidak valid. Muat ulang halaman.'];
-    header('Location: index.php');
+    header('Location: /sparepart/daftar');
     exit;
 }
 
@@ -32,7 +32,7 @@ $idSparepart = is_scalar($idRaw)
 
 if ($idSparepart === false) {
     $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => 'ID sparepart tidak valid.'];
-    header('Location: index.php');
+    header('Location: /sparepart/daftar');
     exit;
 }
 
@@ -46,8 +46,9 @@ try {
     ");
     $stmt->bindValue(':id', (int) $idSparepart, PDO::PARAM_INT);
     $stmt->execute();
-    if (!$stmt->fetchColumn()) {
-        throw new RuntimeException('Sparepart tidak ditemukan atau sudah dihapus.');
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$row) {
+        throw new DomainException('Sparepart tidak ditemukan atau sudah dihapus.');
     }
 
     // Sparepart yang dipakai servis tidak boleh dihapus agar riwayat tetap utuh.
@@ -58,7 +59,7 @@ try {
     $cek->bindValue(':id', (int) $idSparepart, PDO::PARAM_INT);
     $cek->execute();
     if ($cek->fetchColumn()) {
-        throw new RuntimeException('Sparepart sudah digunakan dalam servis dan tidak dapat dihapus.');
+        throw new DomainException('Sparepart sudah digunakan dalam servis dan tidak dapat dihapus.');
     }
 
     $hapus = $pdo->prepare("
@@ -69,7 +70,7 @@ try {
 
     $pdo->commit();
     $_SESSION['flash_sparepart'] = ['tipe' => 'success', 'pesan' => 'Sparepart berhasil dihapus.'];
-} catch (RuntimeException $e) {
+} catch (DomainException $e) {
     if ($pdo->inTransaction()) $pdo->rollBack();
     $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => $e->getMessage()];
 } catch (PDOException $e) {
@@ -81,5 +82,5 @@ try {
     $_SESSION['flash_sparepart'] = ['tipe' => 'error', 'pesan' => $pesan];
 }
 
-header('Location: index.php');
+header('Location: /sparepart/daftar');
 exit;

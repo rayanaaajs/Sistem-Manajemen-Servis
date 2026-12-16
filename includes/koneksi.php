@@ -1,5 +1,8 @@
 <?php
 
+// Zona waktu aplikasi SIPASTI untuk semua role.
+date_default_timezone_set('Asia/Jakarta');
+
 $envFile = dirname(__DIR__) . '/.env';
 $env = [];
 
@@ -44,6 +47,9 @@ try {
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
+
+    // Samakan zona waktu sesi PostgreSQL dengan PHP (WIB).
+    $pdo->exec("SET TIME ZONE 'Asia/Jakarta'");
 } catch (PDOException $e) {
     error_log('Database connection failed: ' . $e->getMessage());
     exit('Koneksi database gagal.');

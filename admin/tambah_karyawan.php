@@ -5,51 +5,26 @@ require_once __DIR__ . '/../includes/koneksi.php';
 $page_title = 'Tambah Karyawan';
 $active_menu = 'karyawan';
 
-// LOGIKA SIMPAN DATA
+require_once __DIR__ . '/../includes/master_rules.php';
+masterAdmin();
+$formError=''; $nama=''; $username=''; $email='';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $nama     = trim($_POST['nama'] ?? '');
-    $username = trim($_POST['username'] ?? '');
-    $password = $_POST['password'] ?? '';
-    $email    = trim($_POST['email'] ?? '');
-    $peran    = 'Teknisi'; 
-
-    if (empty($nama) || empty($username) || empty($password) || empty($email)) {
-        echo "<script>alert('Semua bidang formulir wajib diisi!'); window.history.back();</script>";
-        exit;
-    }
-
-    // Validasi format email backend
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        echo "<script>alert('Format email tidak valid!'); window.history.back();</script>";
-        exit;
-    }
-
+    masterVerify();
     try {
-        $checkStmt = $pdo->prepare("SELECT id_karyawan FROM karyawan WHERE username = :username OR email = :email LIMIT 1");
-        $checkStmt->execute(['username' => $username, 'email' => $email]);
-
-        if ($checkStmt->fetch()) {
-            echo "<script>alert('Username atau Email sudah terdaftar! Gunakan data lain.'); window.history.back();</script>";
-            exit;
-        }
-
-        $hashed_password = password_hash($password, PASSWORD_DEFAULT);
-
-        $stmt = $pdo->prepare("INSERT INTO karyawan (nama_karyawan, username, password, peran, email) VALUES (:nama, :username, :password, :peran, :email)");
-        $stmt->execute([
-            'nama'     => $nama,
-            'username' => $username,
-            'password' => $hashed_password,
-            'peran'    => $peran,
-            'email'    => $email
-        ]);
-
-        echo "<script>alert('Karyawan berhasil ditambahkan!'); window.location.href='karyawan.php';</script>";
-        exit;
-
-    } catch (PDOException $e) {
-        echo "<script>alert('Gagal menyimpan data: " . addslashes($e->getMessage()) . "'); window.history.back();</script>";
-        exit;
+        $nama=masterPost('nama'); $username=masterPost('username'); $email=masterPost('email');
+        $password=$_POST['password'] ?? '';
+        if ($nama==='' || $username==='' || !is_string($password) || $password==='' || $email==='') throw new DomainException('Semua bidang formulir wajib diisi.');
+        if (!filter_var($email,FILTER_VALIDATE_EMAIL)) throw new DomainException('Format email tidak valid.');
+        $stmt=$pdo->prepare('SELECT 1 FROM karyawan WHERE username=:username OR email=:email LIMIT 1');
+        $stmt->execute(['username'=>$username,'email'=>$email]);
+        if ($stmt->fetchColumn()) throw new DomainException('Username atau email sudah terdaftar.');
+        $stmt=$pdo->prepare("INSERT INTO karyawan (nama_karyawan,username,password,peran,email,status) VALUES (:nama,:username,:password,'Teknisi',:email,'Aktif')");
+        $stmt->execute(['nama'=>$nama,'username'=>$username,'password'=>password_hash($password,PASSWORD_DEFAULT),'email'=>$email]);
+        masterRedirect('Karyawan berhasil ditambahkan.','/admin/karyawan');
+    } catch (Throwable $e) {
+        error_log('tambah_karyawan.php: '.$e->getMessage());
+        $formError=$e instanceof DomainException ? $e->getMessage() : 'Gagal menyimpan data.';
+        http_response_code($e instanceof DomainException ? 422 : 500);
     }
 }
 
@@ -57,8 +32,10 @@ require_once __DIR__ . '/../includes/header.php';
 require_once __DIR__ . '/../includes/helpers.php';
 ?>
 
+      <?php if ($formError !== ''): ?><div role="alert" class="mb-5 rounded-2xl border border-gray-200 bg-white-light px-5 py-4 text-sm font-medium text-danger-dark"><?= masterHtml($formError) ?></div><?php endif; ?>
       <!-- FORM 2 KOLOM -->
-      <form action="tambah_karyawan.php" method="POST" class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+      <form action="/admin/tambah-karyawan" method="POST" class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+        <input type="hidden" name="csrf_admin_master" value="<?= masterHtml(masterCsrf()) ?>">
         
         <!-- KARTU KIRI: DATA TEKNISI -->
         <div class="lg:col-span-2 bg-white-light rounded-3xl p-7 lg:p-8 border border-gray-200 flex flex-col justify-between">
@@ -68,13 +45,13 @@ require_once __DIR__ . '/../includes/helpers.php';
             <div class="grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
               <div>
                 <label class="block text-sm font-bold text-blue-darker mb-2">Nama</label>
-                <input type="text" name="nama" required placeholder="Masukkan Nama"
+                <input type="text" name="nama" value="<?= masterHtml($nama) ?>" required placeholder="Masukkan Nama"
                   class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition" />
               </div>
 
               <div>
                 <label class="block text-sm font-bold text-blue-darker mb-2">Username</label>
-                <input type="text" name="username" required placeholder="Buat Username"
+                <input type="text" name="username" value="<?= masterHtml($username) ?>" required placeholder="Buat Username"
                   class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition" />
               </div>
 
@@ -96,9 +73,9 @@ require_once __DIR__ . '/../includes/helpers.php';
               <div>
                 <label class="block text-sm font-bold text-blue-darker mb-2">Pilih Status Teknisi</label>
                 <div class="relative">
-                  <select name="status_teknisi" class="w-full pl-4 pr-10 py-3.5 rounded-2xl border border-white-active bg-success-light/60 text-sm font-semibold text-success-dark appearance-none focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition cursor-pointer">
+                  <select name="status_teknisi" disabled class="w-full pl-4 pr-10 py-3.5 rounded-2xl border border-white-active bg-success-light/60 text-sm font-semibold text-success-dark appearance-none focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition cursor-pointer">
                     <option value="Aktif" selected>Aktif</option>
-                    <option value="Nonaktif">Nonaktif</option>
+                    
                   </select>
                   <div class="absolute inset-y-0 right-0 pr-4 flex items-center pointer-events-none text-success-dark">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -111,7 +88,7 @@ require_once __DIR__ . '/../includes/helpers.php';
               <!-- Validasi Email Google Form -->
               <div>
                 <label class="block text-sm font-bold text-blue-darker mb-2">Email Teknisi</label>
-                <input type="email" id="emailInput" name="email" required placeholder="Example@gmail.com"
+                <input type="email" id="emailInput" name="email" value="<?= masterHtml($email) ?>" required placeholder="Example@gmail.com"
                   class="w-full px-4 py-3.5 rounded-2xl border border-white-active bg-white-light text-sm font-medium text-blue-darker placeholder-white-dark-hover focus:outline-none focus:border-tosca-dark focus:ring-2 focus:ring-tosca-dark/20 transition" />
                 <p id="emailError" class="hidden mt-1.5 text-xs font-semibold text-danger">Format email tidak valid (harus mengandung '@' dan domain).</p>
               </div>
@@ -120,7 +97,7 @@ require_once __DIR__ . '/../includes/helpers.php';
           </div>
 
           <div class="mt-12 pt-6 flex items-center justify-end gap-3.5">
-            <a href="karyawan.php" class="px-8 py-3 rounded-full border border-tosca-dark hover:bg-tosca-dark-hover text-tosca-dark hover:text-white-light text-sm font-semibold transition text-center cursor-pointer">Batal</a>
+            <a href="/admin/karyawan" class="px-8 py-3 rounded-full border border-tosca-dark hover:bg-tosca-dark-hover text-tosca-dark hover:text-white-light text-sm font-semibold transition text-center cursor-pointer">Batal</a>
             <button type="submit" class="px-8 py-3 rounded-full bg-orange hover:bg-orange-hover text-white-light text-sm font-semibold transition cursor-pointer">Tambah Karyawan</button>
           </div>
         </div>
