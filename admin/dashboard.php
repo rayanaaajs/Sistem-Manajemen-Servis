@@ -433,7 +433,7 @@ require_once __DIR__ . '/../includes/header.php';
         <!-- Progress Sparepart -->
         <div>
           <div class="flex justify-between items-center text-sm font-semibold mb-2">
-            <span class="text-gray-700">Sparepart</span>
+            <span class="text-gray-700">Sparepart Terpakai</span>
             <span class="text-blue-darker font-bold"><?= e($total_sparepart) ?> item</span>
           </div>
           <div class="w-full h-3 bg-[#F4F5F7] rounded-full overflow-hidden">
